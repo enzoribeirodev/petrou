@@ -15,10 +15,7 @@ particle via Mantegna's algorithm with a fixed stability index ``beta``
 
 from __future__ import annotations
 
-import math
-
-import numpy as np
-
+from petrou.optimization._levy import mantegna_levy_step
 from petrou.optimization._pso_base import InertiaRegistry, Particle, SwarmOptimizer
 from petrou.optimization.search_space import SearchSpace
 
@@ -29,17 +26,6 @@ __all__ = ["PSOLF"]
 def _w_psolf(t, max_iter, p, g_pos, g_fit, rng, w_max=0.9, w_min=0.1):
     """Jensi's inertia schedule — linear decrease from ``w_max`` to ``w_min``."""
     return w_min + (w_max - w_min) * (1.0 - t / max_iter)
-
-
-def _mantegna_stepsize(beta: float, rng: np.random.Generator) -> float:
-    """One scalar Levy step length via Mantegna's algorithm (Jensi)."""
-    num = math.gamma(1.0 + beta) * math.sin(math.pi * beta / 2.0)
-    den = math.gamma((1.0 + beta) / 2.0) * beta * 2.0 ** ((beta - 1.0) / 2.0)
-    sigma_u = (num / den) ** (1.0 / beta)
-    u = rng.normal(0.0, sigma_u)
-    v = rng.normal(0.0, 1.0)
-    S = u / (abs(v) ** (1.0 / beta))
-    return 0.01 * S
 
 
 class PSOLF(SwarmOptimizer):
@@ -117,7 +103,7 @@ class PSOLF(SwarmOptimizer):
         p.position = p.position + p.velocity
 
     def _levy_move(self, p: Particle, w: float) -> None:
-        step = _mantegna_stepsize(self.beta, self.rng) * p.position
+        step = mantegna_levy_step(self.beta, self.rng) * p.position
         levy_walk = p.position + step * self.rng.random(p.dimensions)
 
         r1, r2 = self.rng.random(p.dimensions), self.rng.random(p.dimensions)
