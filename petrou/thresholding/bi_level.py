@@ -30,6 +30,10 @@ Optimizer dispatch
     :class:`~petrou.optimization.psolf.PSOLF`.  PSO with a Levy-flight
     velocity update (Jensi & Jiji, 2016).  Same SearchSpace interface.
 
+``"hho"``
+    :func:`~petrou.optimization.hho.harris_hawks_optimization`.  Harris
+    Hawks Optimization (Heidari et al., 2019).  Same SearchSpace interface.
+
 Adding a new optimizer
 -----------------------
 Add a branch to :func:`_run_optimizer`.  Nothing else needs to change — all
@@ -53,6 +57,7 @@ from petrou.objectives.entropy import (
 )
 from petrou.objectives.variance import otsu_criterion
 from petrou.optimization.exhaustive import exhaustive_search
+from petrou.optimization.hho import harris_hawks_optimization
 from petrou.optimization.pso import PSO
 from petrou.optimization.psolf import PSOLF
 from petrou.optimization.sa import simulated_annealing
@@ -157,8 +162,13 @@ def _run_optimizer(
         psolf = PSOLF(objective_fn, n, search_space=space, mode=mode, **config)
         return psolf.optimize(iters)
 
+    if optimizer == "hho":
+        cfg = {"maximize": True, "population_size": 20, "max_iter": 100, **config}
+        result = harris_hawks_optimization(objective_fn, space, **cfg)
+        return result[0], result[1]
+
     raise IncompatibleStrategyError(
-        f"Unknown optimizer '{optimizer}'. Choose 'exhaustive', 'sa', 'pso', or 'psolf'."
+        f"Unknown optimizer '{optimizer}'. Choose 'exhaustive', 'sa', 'pso', 'psolf', or 'hho'."
     )
 
 
@@ -185,7 +195,7 @@ def find_otsu_threshold(
     ----------
     img_region : np.ndarray
         Grayscale pixel array, any shape.
-    optimizer : {"exhaustive", "sa", "pso", "psolf"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
         ``"exhaustive"`` is strongly recommended — it calls
         ``otsu_criterion(hist)`` (no ``t``), computing all 256 variances in
         one vectorised pass with no loop.
@@ -196,6 +206,7 @@ def find_otsu_threshold(
         SA extra key: ``step`` (int threshold step, default 10).
         PSO / PSOLF extra keys: ``n_particles`` (default 20 / 25),
         ``max_iterations`` (default 100).
+        HHO extra keys: ``population_size`` (default 20), ``max_iter`` (default 100).
 
     Returns
     -------
@@ -253,11 +264,11 @@ def find_tsallis_threshold(
             Use ``q_fixed`` directly.  Compatible with all optimizers.
         ``"optimize"``
             Treat ``q`` as a free variable and co-optimize with ``t``.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf"}`` — exhaustive search
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}`` — exhaustive search
             cannot enumerate a continuous variable.
     q_fixed : float, optional
         Required when ``q_strategy="fixed"``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
     search_range : (int, int)
         Threshold search bounds ``[lo, hi)``.
     q_bounds : (float, float)
@@ -269,6 +280,7 @@ def find_tsallis_threshold(
     optimizer_config : dict, optional
         Extra SA key: ``t_step`` (default 5).
         Extra PSO / PSOLF keys: ``n_particles``, ``max_iterations``.
+        Extra HHO keys: ``population_size``, ``max_iter``.
 
     Returns
     -------
@@ -281,7 +293,7 @@ def find_tsallis_threshold(
     if q_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "q_strategy='optimize' needs optimizer='sa', 'pso', or 'psolf'. "
+                "q_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
                 "The joint (q, t) space cannot be exhaustively enumerated. "
                 "Use q_strategy='automatic' or 'fixed' with exhaustive."
             )
@@ -351,10 +363,10 @@ def find_masi_threshold(
             Use ``r_fixed`` directly.  Compatible with all optimizers.
         ``"optimize"``
             Co-optimize ``r`` and ``t`` jointly.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf"}``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}``.
     r_fixed : float, optional
         Required when ``r_strategy="fixed"``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
     search_range : (int, int)
     r_bounds : (float, float)
     r_step : float
@@ -372,7 +384,7 @@ def find_masi_threshold(
     if r_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "r_strategy='optimize' needs optimizer='sa', 'pso', or 'psolf'. "
+                "r_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
                 "The joint (r, t) space cannot be exhaustively enumerated."
             )
         t_step = config.pop("t_step", 5)
