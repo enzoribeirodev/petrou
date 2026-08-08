@@ -1,7 +1,7 @@
 """
 petrou.objectives.entropy
 ==========================
-Entropy-based thresholding objective functions: Tsallis and MASI.
+Entropy-based thresholding objective functions: Shannon, Tsallis, and MASI.
 
 All functions accept a pre-computed histogram as their first argument so
 that the caller owns when the histogram is computed.  This avoids repeating
@@ -15,11 +15,56 @@ from __future__ import annotations
 import numpy as np
 
 __all__ = [
+    "shannon_entropy",
     "tsallis_entropy",
     "tsallis_q_automatic",
     "masi_entropy",
     "masi_r_adaptive",
 ]
+
+
+def shannon_entropy(
+    hist: np.ndarray,
+    t: int,
+    add_log_noise: bool = False,
+) -> float:
+    """
+    Shannon entropy criterion for bi-level thresholding (Kapur et al., 1985).
+
+    Splits the histogram at ``t`` into background (A, pixels ≤ t) and
+    foreground (B, pixels > t) and sums their a priori entropies:
+
+        H(t) = -sum(pA·ln(pA)) - sum(pB·ln(pB))
+
+    This is the ``q → 1`` / ``r → 1`` limit shared by Tsallis and MASI
+    entropy, and every other generalized entropy in this module.
+
+    Parameters
+    ----------
+    hist : np.ndarray, shape (256,)
+        Absolute-frequency histogram of the image region.
+    t : int
+        Candidate threshold in ``[0, 255]``.
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0).
+
+    Returns
+    -------
+    float
+        Shannon entropy value — higher is better.
+    """
+    p = hist.astype(np.float64) / hist.sum()
+    cumsum = np.cumsum(p)
+    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
+
+    if PA == 0.0 or PB == 0.0:
+        return 0.0
+
+    pA = p[: t + 1] / PA
+    pB = p[t + 1 :] / PB
+
+    eps = 1e-12 if add_log_noise else 0.0
+    return float(-np.sum(pA * np.log(pA + eps)) - np.sum(pB * np.log(pB + eps)))
 
 
 def tsallis_entropy(
@@ -36,7 +81,7 @@ def tsallis_entropy(
 
         S_q(A,B) = S_q(A) + S_q(B) + (1 − q)·S_q(A)·S_q(B)
 
-    When ``q → 1`` the formula reduces to the Shannon entropy sum (Kapur).
+    When ``q → 1`` the formula reduces to :func:`shannon_entropy` (Kapur).
 
     Parameters
     ----------
@@ -55,6 +100,9 @@ def tsallis_entropy(
     float
         Tsallis entropy value — higher is better.
     """
+    if abs(q - 1.0) < 1e-9:          # Shannon limit
+        return shannon_entropy(hist, t, add_log_noise)
+
     p = hist.astype(np.float64) / hist.sum()
     cumsum = np.cumsum(p)
     PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
@@ -64,10 +112,6 @@ def tsallis_entropy(
 
     pA = p[: t + 1] / PA
     pB = p[t + 1 :] / PB
-
-    if abs(q - 1.0) < 1e-9:          # Shannon limit
-        eps = 1e-12 if add_log_noise else 0.0
-        return float(-np.sum(pA * np.log(pA + eps)) - np.sum(pB * np.log(pB + eps)))
 
     SA = (1.0 - float(np.sum(pA ** q))) / (q - 1.0)
     SB = (1.0 - float(np.sum(pB ** q))) / (q - 1.0)
@@ -128,7 +172,7 @@ def masi_entropy(
     """
     Modified Arimoto–Shepp–Information (MASI) entropy criterion.
 
-    When ``r = 1`` the formula reduces to the Shannon entropy sum.
+    When ``r = 1`` the formula reduces to :func:`shannon_entropy`.
 
     Parameters
     ----------
@@ -149,6 +193,9 @@ def masi_entropy(
     float
         MASI entropy value — higher is better.
     """
+    if abs(r - 1.0) < 1e-9:          # Shannon limit
+        return shannon_entropy(hist, t, add_log_noise)
+
     p = hist.astype(np.float64) / hist.sum()
     cumsum = np.cumsum(p)
     PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
@@ -159,9 +206,6 @@ def masi_entropy(
     eps = 1e-12 if add_log_noise else 0.0
     pA = p[: t + 1] / PA
     pB = p[t + 1 :] / PB
-
-    if abs(r - 1.0) < 1e-9:          # Shannon limit
-        return float(-np.sum(pA * np.log(pA + eps)) - np.sum(pB * np.log(pB + eps)))
 
     EA = float(np.sum(pA * np.log(pA + eps)))
     EB = float(np.sum(pB * np.log(pB + eps)))
