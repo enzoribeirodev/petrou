@@ -5,6 +5,7 @@ from petrou.optimization.sa import simulated_annealing
 from petrou.optimization.exhaustive import exhaustive_search
 from petrou.optimization.pso import PSO, InertiaRegistry
 from petrou.optimization.psolf import PSOLF
+from petrou.optimization.hho import harris_hawks_optimization
 
 __all__ = [
     "SearchSpace",
@@ -14,4 +15,5 @@ __all__ = [
     "PSO",
     "InertiaRegistry",
     "PSOLF",
+    "harris_hawks_optimization",
 ]
