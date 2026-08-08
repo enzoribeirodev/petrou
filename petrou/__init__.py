@@ -33,6 +33,7 @@ from petrou.optimization import (
     PSO,
     InertiaRegistry,
     PSOLF,
+    harris_hawks_optimization,
 )
 
 # Objectives
@@ -78,7 +79,7 @@ __all__ = [
     # optimization
     "SearchSpace", "VariableDef",
     "simulated_annealing", "exhaustive_search",
-    "PSO", "InertiaRegistry", "PSOLF",
+    "PSO", "InertiaRegistry", "PSOLF", "harris_hawks_optimization",
     # objectives
     "otsu_criterion",
     "tsallis_entropy", "tsallis_q_automatic",
