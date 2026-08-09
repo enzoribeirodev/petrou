@@ -33,12 +33,22 @@ import numpy as np
 
 from petrou.thresholding.bi_level import (
     ThresholdResult,
+    find_kaniadakis_threshold,
     find_masi_threshold,
     find_otsu_threshold,
+    find_renyi_threshold,
+    find_shannon_threshold,
     find_tsallis_threshold,
 )
 
-__all__ = ["multilevel_otsu", "multilevel_tsallis", "multilevel_masi"]
+__all__ = [
+    "multilevel_otsu",
+    "multilevel_shannon",
+    "multilevel_tsallis",
+    "multilevel_masi",
+    "multilevel_renyi",
+    "multilevel_kaniadakis",
+]
 
 
 def _multilevel_engine(
@@ -149,6 +159,33 @@ def multilevel_otsu(
     return _multilevel_engine(img, k, finder)
 
 
+def multilevel_shannon(
+    img: np.ndarray,
+    k: int,
+    *,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    add_log_noise: bool = True,
+    optimizer_config: dict[str, Any] | None = None,
+) -> tuple[np.ndarray, dict]:
+    """
+    Multi-level Shannon entropy thresholding.
+
+    All parameters mirror :func:`~petrou.thresholding.bi_level.find_shannon_threshold`.
+
+    Returns
+    -------
+    segmented : np.ndarray
+    info : dict — ``{"thresholds": list[int]}``
+    """
+    finder = partial(
+        find_shannon_threshold,
+        optimizer=optimizer, search_range=search_range,
+        add_log_noise=add_log_noise, optimizer_config=optimizer_config,
+    )
+    return _multilevel_engine(img, k, finder)
+
+
 def multilevel_tsallis(
     img: np.ndarray,
     k: int,
@@ -209,5 +246,68 @@ def multilevel_masi(
         r_strategy=r_strategy, r_fixed=r_fixed, optimizer=optimizer,
         search_range=search_range, r_bounds=r_bounds, r_step=r_step,
         add_log_noise=add_log_noise, optimizer_config=optimizer_config,
+    )
+    return _multilevel_engine(img, k, finder)
+
+
+def multilevel_renyi(
+    img: np.ndarray,
+    k: int,
+    *,
+    alpha_strategy: str = "fixed",
+    alpha_fixed: float = 0.7,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    alpha_bounds: tuple[float, float] = (0.01, 3.0),
+    alpha_step: float = 0.05,
+    add_log_noise: bool = True,
+    optimizer_config: dict[str, Any] | None = None,
+) -> tuple[np.ndarray, dict]:
+    """
+    Multi-level Renyi entropy thresholding.
+
+    All parameters mirror :func:`~petrou.thresholding.bi_level.find_renyi_threshold`.
+
+    Returns
+    -------
+    segmented : np.ndarray
+    info : dict — ``{"thresholds": list[int]}``
+    """
+    finder = partial(
+        find_renyi_threshold,
+        alpha_strategy=alpha_strategy, alpha_fixed=alpha_fixed, optimizer=optimizer,
+        search_range=search_range, alpha_bounds=alpha_bounds, alpha_step=alpha_step,
+        add_log_noise=add_log_noise, optimizer_config=optimizer_config,
+    )
+    return _multilevel_engine(img, k, finder)
+
+
+def multilevel_kaniadakis(
+    img: np.ndarray,
+    k: int,
+    *,
+    kappa_strategy: str = "fixed",
+    kappa_fixed: float = 0.8,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    kappa_bounds: tuple[float, float] = (0.01, 0.99),
+    kappa_step: float = 0.05,
+    optimizer_config: dict[str, Any] | None = None,
+) -> tuple[np.ndarray, dict]:
+    """
+    Multi-level Kaniadakis entropy thresholding.
+
+    All parameters mirror :func:`~petrou.thresholding.bi_level.find_kaniadakis_threshold`.
+
+    Returns
+    -------
+    segmented : np.ndarray
+    info : dict — ``{"thresholds": list[int]}``
+    """
+    finder = partial(
+        find_kaniadakis_threshold,
+        kappa_strategy=kappa_strategy, kappa_fixed=kappa_fixed, optimizer=optimizer,
+        search_range=search_range, kappa_bounds=kappa_bounds, kappa_step=kappa_step,
+        optimizer_config=optimizer_config,
     )
     return _multilevel_engine(img, k, finder)

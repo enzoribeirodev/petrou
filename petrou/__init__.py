@@ -39,21 +39,30 @@ from petrou.optimization import (
 # Objectives
 from petrou.objectives import (
     otsu_criterion,
+    shannon_entropy,
     tsallis_entropy,
     tsallis_q_automatic,
     masi_entropy,
     masi_r_adaptive,
+    renyi_entropy,
+    kaniadakis_entropy,
 )
 
 # Thresholding
 from petrou.thresholding import (
     ThresholdResult,
     find_otsu_threshold,
+    find_shannon_threshold,
     find_tsallis_threshold,
     find_masi_threshold,
+    find_renyi_threshold,
+    find_kaniadakis_threshold,
     multilevel_otsu,
+    multilevel_shannon,
     multilevel_tsallis,
     multilevel_masi,
+    multilevel_renyi,
+    multilevel_kaniadakis,
 )
 
 # Metrics
@@ -82,12 +91,18 @@ __all__ = [
     "PSO", "InertiaRegistry", "PSOLF", "harris_hawks_optimization",
     # objectives
     "otsu_criterion",
+    "shannon_entropy",
     "tsallis_entropy", "tsallis_q_automatic",
     "masi_entropy", "masi_r_adaptive",
+    "renyi_entropy", "kaniadakis_entropy",
     # thresholding
     "ThresholdResult",
-    "find_otsu_threshold", "find_tsallis_threshold", "find_masi_threshold",
-    "multilevel_otsu", "multilevel_tsallis", "multilevel_masi",
+    "find_otsu_threshold", "find_shannon_threshold",
+    "find_tsallis_threshold", "find_masi_threshold",
+    "find_renyi_threshold", "find_kaniadakis_threshold",
+    "multilevel_otsu", "multilevel_shannon",
+    "multilevel_tsallis", "multilevel_masi",
+    "multilevel_renyi", "multilevel_kaniadakis",
     # metrics
     "detect_gt_polarity",
     "misclassification_error", "false_positive_rate", "false_negative_rate",

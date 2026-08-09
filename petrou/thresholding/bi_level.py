@@ -1,7 +1,7 @@
 """
 petrou.thresholding.bi_level
 =============================
-Bi-level (binary) thresholding: Otsu, Tsallis, MASI.
+Bi-level (binary) thresholding: Otsu, Shannon, Tsallis, MASI, Renyi, Kaniadakis.
 
 Every public function returns a :class:`ThresholdResult` and follows the
 same three-phase pipeline:
@@ -50,8 +50,11 @@ import numpy as np
 
 from petrou.exceptions import EmptyHistogramError, IncompatibleStrategyError
 from petrou.objectives.entropy import (
+    kaniadakis_entropy,
     masi_entropy,
     masi_r_adaptive,
+    renyi_entropy,
+    shannon_entropy,
     tsallis_entropy,
     tsallis_q_automatic,
 )
@@ -66,8 +69,11 @@ from petrou.optimization.search_space import SearchSpace
 __all__ = [
     "ThresholdResult",
     "find_otsu_threshold",
+    "find_shannon_threshold",
     "find_tsallis_threshold",
     "find_masi_threshold",
+    "find_renyi_threshold",
+    "find_kaniadakis_threshold",
 ]
 
 
@@ -90,8 +96,11 @@ class ThresholdResult:
         Criterion-specific estimated or optimized parameters.
 
         - Otsu → ``{}``
+        - Shannon → ``{}``
         - Tsallis → ``{"q": <value>}``
         - MASI → ``{"r": <value>}``
+        - Renyi → ``{"alpha": <value>}``
+        - Kaniadakis → ``{"kappa": <value>}``
     optimizer : str
         Which optimizer produced this result.
 
@@ -229,6 +238,58 @@ def find_otsu_threshold(
     step = config.pop("step", 10)
     space = _1d_space(search_range, step)
     obj = lambda s: otsu_criterion(hist, int(round(s[0])))
+    best, score = _run_optimizer(obj, space, optimizer, config)
+    return ThresholdResult(threshold=int(space.decode(best)["t"]),
+                           score=score, optimizer=optimizer)
+
+
+# ---------------------------------------------------------------------------
+# Shannon
+# ---------------------------------------------------------------------------
+
+def find_shannon_threshold(
+    img_region: np.ndarray,
+    *,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    add_log_noise: bool = True,
+    optimizer_config: dict[str, Any] | None = None,
+) -> ThresholdResult:
+    """
+    Find the Shannon bi-level threshold (Kapur, Sahoo & Wong's maximum entropy sum method).
+
+    Parameters
+    ----------
+    img_region : np.ndarray
+        Grayscale pixel array, any shape.
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+        Unlike Otsu, Shannon entropy has no vectorised closed form, so
+        ``"exhaustive"`` here is a plain O(256) scan via
+        :func:`~petrou.optimization.exhaustive.exhaustive_search`.
+    search_range : (int, int)
+        ``[lo, hi)`` inclusive-exclusive threshold interval.
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0).
+    optimizer_config : dict, optional
+        Keyword arguments forwarded to the chosen optimizer.
+        Extra SA / PSO / PSOLF / HHO key: ``t_step`` (default 5).
+
+    Returns
+    -------
+    ThresholdResult
+        ``.params`` is always ``{}``.
+    """
+    config = dict(optimizer_config or {})
+    hist = _histogram(img_region)
+    obj_1d = partial(shannon_entropy, hist, add_log_noise=add_log_noise)
+
+    if optimizer == "exhaustive":
+        t, score = exhaustive_search(obj_1d, search_range)
+        return ThresholdResult(threshold=t, score=score, optimizer=optimizer)
+
+    t_step = config.pop("t_step", 5)
+    space = _1d_space(search_range, t_step)
+    obj = lambda s: obj_1d(int(round(s[0])))
     best, score = _run_optimizer(obj, space, optimizer, config)
     return ThresholdResult(threshold=int(space.decode(best)["t"]),
                            score=score, optimizer=optimizer)
@@ -421,3 +482,193 @@ def find_masi_threshold(
     best, score = _run_optimizer(obj, space, optimizer, config)
     return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
                            params={"r": r}, optimizer=optimizer)
+
+
+# ---------------------------------------------------------------------------
+# Renyi
+# ---------------------------------------------------------------------------
+
+def find_renyi_threshold(
+    img_region: np.ndarray,
+    *,
+    alpha_strategy: str = "fixed",
+    alpha_fixed: float = 0.7,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    alpha_bounds: tuple[float, float] = (0.01, 3.0),
+    alpha_step: float = 0.05,
+    add_log_noise: bool = True,
+    optimizer_config: dict[str, Any] | None = None,
+) -> ThresholdResult:
+    """
+    Find the Renyi bi-level threshold (Sahoo, Wilkins & Yeager, 1997).
+
+    Unlike Tsallis / MASI, the source paper proposes no image-derived
+    heuristic for ``alpha`` — only a fixed literature value (``0.7``, also
+    cited as typical for Tsallis) and a three-regime combination formula
+    outside this criterion's scope. Accordingly there is no ``"automatic"``
+    strategy here, only ``"fixed"`` and ``"optimize"``.
+
+    Parameters
+    ----------
+    img_region : np.ndarray
+    alpha_strategy : {"fixed", "optimize"}
+        ``"fixed"``
+            Use ``alpha_fixed`` directly.
+        ``"optimize"``
+            Treat ``alpha`` as a free variable and co-optimize with ``t``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}`` —
+            exhaustive search cannot enumerate a continuous variable.
+    alpha_fixed : float
+        Renyi entropic order, used when ``alpha_strategy="fixed"``. Must not
+        equal ``1`` — values very close to 1 fall back to the Shannon limit
+        automatically. Default ``0.7`` per Sahoo et al.
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    search_range : (int, int)
+        Threshold search bounds ``[lo, hi)``.
+    alpha_bounds : (float, float)
+        Bounds for ``alpha`` when ``alpha_strategy="optimize"``.
+    alpha_step : float
+        Gaussian σ for ``alpha`` perturbation in SA / PSO / PSOLF.
+    add_log_noise : bool
+        Add ε = 1e-12 inside log. Default ``True`` — Renyi logs at every
+        ``alpha``, not just the Shannon limit.
+    optimizer_config : dict, optional
+        Extra SA key: ``t_step`` (default 5).
+        Extra PSO / PSOLF keys: ``n_particles``, ``max_iterations``.
+        Extra HHO keys: ``population_size``, ``max_iter``.
+
+    Returns
+    -------
+    ThresholdResult
+        ``.params`` contains ``{"alpha": <value>}``.
+    """
+    config = dict(optimizer_config or {})
+    hist = _histogram(img_region)
+
+    if alpha_strategy == "optimize":
+        if optimizer == "exhaustive":
+            raise IncompatibleStrategyError(
+                "alpha_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "The joint (alpha, t) space cannot be exhaustively enumerated."
+            )
+        t_step = config.pop("t_step", 5)
+        space = SearchSpace([
+            {"name": "alpha", "type": "float", "bounds": alpha_bounds, "step": alpha_step},
+            {"name": "t",     "type": "int",   "bounds": search_range, "step": t_step},
+        ])
+        obj = lambda s: renyi_entropy(hist, float(s[0]), int(round(s[1])), add_log_noise)
+        best, score = _run_optimizer(obj, space, optimizer, config)
+        dec = space.decode(best)
+        return ThresholdResult(threshold=int(dec["t"]), score=score,
+                               params={"alpha": float(dec["alpha"])}, optimizer=optimizer)
+
+    if alpha_strategy != "fixed":
+        raise IncompatibleStrategyError(
+            f"Unknown alpha_strategy '{alpha_strategy}'. Choose 'fixed' or 'optimize'."
+        )
+
+    alpha = float(alpha_fixed)
+    obj_1d = partial(renyi_entropy, hist, alpha, add_log_noise=add_log_noise)
+
+    if optimizer == "exhaustive":
+        t, score = exhaustive_search(obj_1d, search_range)
+        return ThresholdResult(threshold=t, score=score, params={"alpha": alpha}, optimizer=optimizer)
+
+    t_step = config.pop("t_step", 5)
+    space = _1d_space(search_range, t_step)
+    obj = lambda s: obj_1d(int(round(s[0])))
+    best, score = _run_optimizer(obj, space, optimizer, config)
+    return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
+                           params={"alpha": alpha}, optimizer=optimizer)
+
+
+# ---------------------------------------------------------------------------
+# Kaniadakis
+# ---------------------------------------------------------------------------
+
+def find_kaniadakis_threshold(
+    img_region: np.ndarray,
+    *,
+    kappa_strategy: str = "fixed",
+    kappa_fixed: float = 0.8,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    kappa_bounds: tuple[float, float] = (0.01, 0.99),
+    kappa_step: float = 0.05,
+    optimizer_config: dict[str, Any] | None = None,
+) -> ThresholdResult:
+    """
+    Find the Kaniadakis bi-level threshold (Lei & Fan, 2019).
+
+    Lei & Fan's own contribution is optimizing ``kappa`` against a
+    clustering validity index (Xie-Beni) rather than the entropy criterion
+    itself — outside this function's scope. ``"optimize"`` here instead
+    co-optimizes ``kappa`` jointly with ``t`` against the entropy criterion,
+    keeping the same pattern used by Tsallis / MASI / Renyi.
+
+    Parameters
+    ----------
+    img_region : np.ndarray
+    kappa_strategy : {"fixed", "optimize"}
+        ``"fixed"``
+            Use ``kappa_fixed`` directly.
+        ``"optimize"``
+            Treat ``kappa`` as a free variable and co-optimize with ``t``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}``.
+    kappa_fixed : float
+        Kaniadakis index, ``0 < kappa < 1``, used when ``kappa_strategy="fixed"``.
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    search_range : (int, int)
+    kappa_bounds : (float, float)
+        Bounds for ``kappa`` when ``kappa_strategy="optimize"``, kept inside
+        ``(0, 1)`` per the definition of Kaniadakis entropy.
+    kappa_step : float
+    optimizer_config : dict, optional
+        Extra SA key: ``t_step`` (default 5).
+        Extra PSO / PSOLF keys: ``n_particles``, ``max_iterations``.
+        Extra HHO keys: ``population_size``, ``max_iter``.
+
+    Returns
+    -------
+    ThresholdResult
+        ``.params`` contains ``{"kappa": <value>}``.
+    """
+    config = dict(optimizer_config or {})
+    hist = _histogram(img_region)
+
+    if kappa_strategy == "optimize":
+        if optimizer == "exhaustive":
+            raise IncompatibleStrategyError(
+                "kappa_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "The joint (kappa, t) space cannot be exhaustively enumerated."
+            )
+        t_step = config.pop("t_step", 5)
+        space = SearchSpace([
+            {"name": "kappa", "type": "float", "bounds": kappa_bounds, "step": kappa_step},
+            {"name": "t",     "type": "int",   "bounds": search_range, "step": t_step},
+        ])
+        obj = lambda s: kaniadakis_entropy(hist, float(s[0]), int(round(s[1])))
+        best, score = _run_optimizer(obj, space, optimizer, config)
+        dec = space.decode(best)
+        return ThresholdResult(threshold=int(dec["t"]), score=score,
+                               params={"kappa": float(dec["kappa"])}, optimizer=optimizer)
+
+    if kappa_strategy != "fixed":
+        raise IncompatibleStrategyError(
+            f"Unknown kappa_strategy '{kappa_strategy}'. Choose 'fixed' or 'optimize'."
+        )
+
+    kappa = float(kappa_fixed)
+    obj_1d = partial(kaniadakis_entropy, hist, kappa)
+
+    if optimizer == "exhaustive":
+        t, score = exhaustive_search(obj_1d, search_range)
+        return ThresholdResult(threshold=t, score=score, params={"kappa": kappa}, optimizer=optimizer)
+
+    t_step = config.pop("t_step", 5)
+    space = _1d_space(search_range, t_step)
+    obj = lambda s: obj_1d(int(round(s[0])))
+    best, score = _run_optimizer(obj, space, optimizer, config)
+    return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
+                           params={"kappa": kappa}, optimizer=optimizer)

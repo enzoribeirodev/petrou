@@ -3,21 +3,33 @@
 from petrou.thresholding.bi_level import (
     ThresholdResult,
     find_otsu_threshold,
+    find_shannon_threshold,
     find_tsallis_threshold,
     find_masi_threshold,
+    find_renyi_threshold,
+    find_kaniadakis_threshold,
 )
 from petrou.thresholding.multi_level import (
     multilevel_otsu,
+    multilevel_shannon,
     multilevel_tsallis,
     multilevel_masi,
+    multilevel_renyi,
+    multilevel_kaniadakis,
 )
 
 __all__ = [
     "ThresholdResult",
     "find_otsu_threshold",
+    "find_shannon_threshold",
     "find_tsallis_threshold",
     "find_masi_threshold",
+    "find_renyi_threshold",
+    "find_kaniadakis_threshold",
     "multilevel_otsu",
+    "multilevel_shannon",
     "multilevel_tsallis",
     "multilevel_masi",
+    "multilevel_renyi",
+    "multilevel_kaniadakis",
 ]
