@@ -1,7 +1,8 @@
 """
 petrou.objectives.entropy
 ==========================
-Entropy-based thresholding objective functions: Shannon, Tsallis, and MASI.
+Entropy-based thresholding objective functions: Shannon, Tsallis, MASI,
+Renyi, and Kaniadakis.
 
 All functions accept a pre-computed histogram as their first argument so
 that the caller owns when the histogram is computed.  This avoids repeating
@@ -20,13 +21,15 @@ __all__ = [
     "tsallis_q_automatic",
     "masi_entropy",
     "masi_r_adaptive",
+    "renyi_entropy",
+    "kaniadakis_entropy",
 ]
 
 
 def shannon_entropy(
     hist: np.ndarray,
     t: int,
-    add_log_noise: bool = False,
+    add_log_noise: bool = True,
 ) -> float:
     """
     Shannon entropy criterion for bi-level thresholding (Kapur et al., 1985).
@@ -46,7 +49,10 @@ def shannon_entropy(
     t : int
         Candidate threshold in ``[0, 255]``.
     add_log_noise : bool
-        Add ε = 1e-12 inside logarithms to prevent log(0).
+        Add ε = 1e-12 inside logarithms to prevent log(0).  Default ``True``
+        — without it, any zero-count bin makes ``pA_i * log(pA_i)`` evaluate
+        to ``0 * -inf = NaN`` in IEEE 754 arithmetic instead of the
+        mathematically correct limit of ``0``.
 
     Returns
     -------
@@ -245,3 +251,122 @@ def masi_r_adaptive(hist: np.ndarray, img_region: np.ndarray) -> float:
     """
     f_max = int(img_region.max())
     return int(hist.argmax()) / f_max if f_max > 0 else 1.0
+
+
+def renyi_entropy(
+    hist: np.ndarray,
+    alpha: float,
+    t: int,
+    add_log_noise: bool = True,
+) -> float:
+    """
+    Renyi entropy criterion for bi-level thresholding (Sahoo, Wilkins & Yeager, 1997).
+
+    Splits the histogram at ``t`` into background (A, pixels ≤ t) and
+    foreground (B, pixels > t) and sums their a priori Renyi entropies of
+    order ``alpha``:
+
+        H_A^alpha(t) = ln(sum(pA**alpha)) / (1 − alpha)
+        H_B^alpha(t) = ln(sum(pB**alpha)) / (1 − alpha)
+
+    When ``alpha → 1`` the formula reduces to :func:`shannon_entropy`.
+
+    Parameters
+    ----------
+    hist : np.ndarray, shape (256,)
+        Absolute-frequency histogram of the image region.
+    alpha : float
+        Entropic order.  ``alpha = 1`` → Shannon.  Sahoo et al. observe three
+        distinct threshold regimes depending on whether ``0 < alpha < 1`` or
+        ``alpha > 1``.
+    t : int
+        Candidate threshold in ``[0, 255]``.
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0).  Default ``True``
+        — unlike Tsallis, Renyi takes a log at every ``alpha`` (not just the
+        Shannon limit), so ``sum(pX**alpha)`` underflowing to 0 is more
+        likely, similar to MASI.
+
+    Returns
+    -------
+    float
+        Renyi entropy value — higher is better.
+    """
+    if abs(alpha - 1.0) < 1e-9:      # Shannon limit
+        return shannon_entropy(hist, t, add_log_noise)
+
+    p = hist.astype(np.float64) / hist.sum()
+    cumsum = np.cumsum(p)
+    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
+
+    if PA == 0.0 or PB == 0.0:
+        return 0.0
+
+    pA = p[: t + 1] / PA
+    pB = p[t + 1 :] / PB
+
+    eps = 1e-12 if add_log_noise else 0.0
+    HA = np.log(float(np.sum(pA ** alpha)) + eps) / (1.0 - alpha)
+    HB = np.log(float(np.sum(pB ** alpha)) + eps) / (1.0 - alpha)
+    return float(HA + HB)
+
+
+def kaniadakis_entropy(
+    hist: np.ndarray,
+    kappa: float,
+    t: int,
+) -> float:
+    """
+    Kaniadakis (kappa) entropy criterion for bi-level thresholding (Lei & Fan, 2019).
+
+    Splits the histogram at ``t`` into background (A, pixels ≤ t) and
+    foreground (B, pixels > t) and combines their kappa-entropies ``S`` with
+    their kappa-normalizers ``K``:
+
+        S_kappa(t) = S_A(t)·K_B(t) + S_B(t)·K_A(t)
+
+    where, for X in {A, B}:
+
+        S_X(t) = -sum(pX**(1+kappa) − pX**(1−kappa)) / (2·kappa)
+        K_X(t) =  sum(pX**(1+kappa) + pX**(1−kappa)) / 2
+
+    When ``kappa → 0`` the formula reduces to :func:`shannon_entropy` — no
+    log-stabilising ``eps`` is needed here since Kaniadakis entropy is
+    purely power-based.
+
+    Parameters
+    ----------
+    hist : np.ndarray, shape (256,)
+        Absolute-frequency histogram of the image region.
+    kappa : float
+        Kaniadakis index, ``0 < kappa < 1``.  ``kappa → 0`` → Shannon.
+    t : int
+        Candidate threshold in ``[0, 255]``.
+
+    Returns
+    -------
+    float
+        Kaniadakis entropy value — higher is better.
+    """
+    if abs(kappa) < 1e-9:            # Shannon limit
+        return shannon_entropy(hist, t)
+
+    p = hist.astype(np.float64) / hist.sum()
+    cumsum = np.cumsum(p)
+    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
+
+    if PA == 0.0 or PB == 0.0:
+        return 0.0
+
+    pA = p[: t + 1] / PA
+    pB = p[t + 1 :] / PB
+
+    pA_pos, pA_neg = pA ** (1.0 + kappa), pA ** (1.0 - kappa)
+    pB_pos, pB_neg = pB ** (1.0 + kappa), pB ** (1.0 - kappa)
+
+    S_A = -float(np.sum(pA_pos - pA_neg)) / (2.0 * kappa)
+    S_B = -float(np.sum(pB_pos - pB_neg)) / (2.0 * kappa)
+    K_A = float(np.sum(pA_pos + pA_neg)) / 2.0
+    K_B = float(np.sum(pB_pos + pB_neg)) / 2.0
+
+    return S_A * K_B + S_B * K_A
