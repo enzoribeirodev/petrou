@@ -30,6 +30,11 @@ dependencies = [
 
 [project.optional-dependencies]
 vis = ["opencv-python>=4.0.0"]
+docs = [
+    "sphinx>=7",
+    "sphinx-rtd-theme>=2",
+    "sphinx-autodoc-typehints>=1.25",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/enzoribeirodev/petrou"
