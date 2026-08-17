@@ -151,7 +151,7 @@ def false_positive_rate(
     invert_gt: bool = False,
 ) -> float:
     """
-    False positive rate: FPR = FP / |background in GT|.
+    False positive rate: ``FPR = FP / |background in GT|``.
 
     Parameters
     ----------
@@ -177,7 +177,7 @@ def false_negative_rate(
     invert_gt: bool = False,
 ) -> float:
     """
-    False negative rate: FNR = FN / |foreground in GT|.
+    False negative rate: ``FNR = FN / |foreground in GT|``.
 
     Parameters
     ----------
