@@ -20,6 +20,7 @@ from petrou.exceptions import (
     PetrouError,
     InvalidSearchSpaceError,
     EmptyHistogramError,
+    InvalidImageShapeError,
     OptimizationError,
     IncompatibleStrategyError,
 )
@@ -46,6 +47,9 @@ from petrou.objectives import (
     masi_r_adaptive,
     renyi_entropy,
     kaniadakis_entropy,
+    ncut_edges,
+    ncut_weight_matrix,
+    ncut_criterion,
 )
 
 # Thresholding
@@ -57,6 +61,7 @@ from petrou.thresholding import (
     find_masi_threshold,
     find_renyi_threshold,
     find_kaniadakis_threshold,
+    find_ncut_threshold,
     multilevel_otsu,
     multilevel_shannon,
     multilevel_tsallis,
@@ -84,7 +89,7 @@ __version__ = "0.1.1"
 __all__ = [
     # exceptions
     "PetrouError", "InvalidSearchSpaceError", "EmptyHistogramError",
-    "OptimizationError", "IncompatibleStrategyError",
+    "InvalidImageShapeError", "OptimizationError", "IncompatibleStrategyError",
     # optimization
     "SearchSpace", "VariableDef",
     "simulated_annealing", "exhaustive_search",
@@ -95,11 +100,13 @@ __all__ = [
     "tsallis_entropy", "tsallis_q_automatic",
     "masi_entropy", "masi_r_adaptive",
     "renyi_entropy", "kaniadakis_entropy",
+    "ncut_edges", "ncut_weight_matrix", "ncut_criterion",
     # thresholding
     "ThresholdResult",
     "find_otsu_threshold", "find_shannon_threshold",
     "find_tsallis_threshold", "find_masi_threshold",
     "find_renyi_threshold", "find_kaniadakis_threshold",
+    "find_ncut_threshold",
     "multilevel_otsu", "multilevel_shannon",
     "multilevel_tsallis", "multilevel_masi",
     "multilevel_renyi", "multilevel_kaniadakis",

@@ -10,6 +10,11 @@ from petrou.objectives.entropy import (
     renyi_entropy,
     kaniadakis_entropy,
 )
+from petrou.objectives.graph_cut import (
+    ncut_edges,
+    ncut_weight_matrix,
+    ncut_criterion,
+)
 
 __all__ = [
     "otsu_criterion",
@@ -20,4 +25,7 @@ __all__ = [
     "masi_r_adaptive",
     "renyi_entropy",
     "kaniadakis_entropy",
+    "ncut_edges",
+    "ncut_weight_matrix",
+    "ncut_criterion",
 ]

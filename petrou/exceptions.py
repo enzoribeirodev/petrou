@@ -10,6 +10,7 @@ __all__ = [
     "PetrouError",
     "InvalidSearchSpaceError",
     "EmptyHistogramError",
+    "InvalidImageShapeError",
     "OptimizationError",
     "IncompatibleStrategyError",
 ]
@@ -25,6 +26,10 @@ class InvalidSearchSpaceError(PetrouError, ValueError):
 
 class EmptyHistogramError(PetrouError, ValueError):
     """Image region contains no pixels — histogram sums to zero."""
+
+
+class InvalidImageShapeError(PetrouError, ValueError):
+    """Image region has the wrong number of dimensions for the requested criterion."""
 
 
 class OptimizationError(PetrouError, RuntimeError):

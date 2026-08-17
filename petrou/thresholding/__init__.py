@@ -8,6 +8,7 @@ from petrou.thresholding.bi_level import (
     find_masi_threshold,
     find_renyi_threshold,
     find_kaniadakis_threshold,
+    find_ncut_threshold,
 )
 from petrou.thresholding.multi_level import (
     multilevel_otsu,
@@ -26,6 +27,7 @@ __all__ = [
     "find_masi_threshold",
     "find_renyi_threshold",
     "find_kaniadakis_threshold",
+    "find_ncut_threshold",
     "multilevel_otsu",
     "multilevel_shannon",
     "multilevel_tsallis",

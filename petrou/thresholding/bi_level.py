@@ -1,14 +1,15 @@
 """
 petrou.thresholding.bi_level
 =============================
-Bi-level (binary) thresholding: Otsu, Shannon, Tsallis, MASI, Renyi, Kaniadakis.
+Bi-level (binary) thresholding: Otsu, Shannon, Tsallis, MASI, Renyi,
+Kaniadakis, Normalized Graph Cut.
 
 Every public function returns a :class:`ThresholdResult` and follows the
 same three-phase pipeline:
 
 1. **Histogram** — computed once from ``img_region`` and reused.
 2. **Parameter resolution** — scalar parameters (``q``, ``r``) are either
-    fixed by the caller, estimated analytically, or co-optimized jointly
+   fixed by the caller, estimated analytically, or co-optimized jointly
    with ``t``.
 3. **Search** — dispatched to the chosen optimizer via :func:`_run_optimizer`.
 
@@ -48,7 +49,7 @@ from typing import Any
 
 import numpy as np
 
-from petrou.exceptions import EmptyHistogramError, IncompatibleStrategyError
+from petrou.exceptions import EmptyHistogramError, IncompatibleStrategyError, InvalidImageShapeError
 from petrou.objectives.entropy import (
     kaniadakis_entropy,
     masi_entropy,
@@ -58,6 +59,7 @@ from petrou.objectives.entropy import (
     tsallis_entropy,
     tsallis_q_automatic,
 )
+from petrou.objectives.graph_cut import ncut_criterion, ncut_edges, ncut_weight_matrix
 from petrou.objectives.variance import otsu_criterion
 from petrou.optimization.exhaustive import exhaustive_search
 from petrou.optimization.hho import harris_hawks_optimization
@@ -74,6 +76,7 @@ __all__ = [
     "find_masi_threshold",
     "find_renyi_threshold",
     "find_kaniadakis_threshold",
+    "find_ncut_threshold",
 ]
 
 
@@ -101,6 +104,7 @@ class ThresholdResult:
         - MASI → ``{"r": <value>}``
         - Renyi → ``{"alpha": <value>}``
         - Kaniadakis → ``{"kappa": <value>}``
+        - Normalized Graph Cut → ``{}``
     optimizer : str
         Which optimizer produced this result.
 
@@ -672,3 +676,96 @@ def find_kaniadakis_threshold(
     best, score = _run_optimizer(obj, space, optimizer, config)
     return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
                            params={"kappa": kappa}, optimizer=optimizer)
+
+
+# ---------------------------------------------------------------------------
+# Normalized Graph Cut
+# ---------------------------------------------------------------------------
+
+def find_ncut_threshold(
+    img_region: np.ndarray,
+    *,
+    d_i: float = 625.0,
+    d_x: float = 4.0,
+    r: int = 2,
+    optimizer: str = "exhaustive",
+    search_range: tuple[int, int] = (1, 255),
+    optimizer_config: dict[str, Any] | None = None,
+) -> ThresholdResult:
+    """
+    Find the bi-level threshold minimising the normalized graph cut
+    (Tao, Jin & Liu, 2007).
+
+    Builds the 256x256 gray-level cut matrix M from the image's local
+    pixel neighbourhood (radius ``r``), then finds the threshold splitting
+    gray levels into A={0..t}, B={t+1..255} that minimises
+
+        Ncut(A,B) = cut(A,B)/(asso(A,A)+cut(A,B)) + cut(A,B)/(asso(B,B)+cut(A,B))
+
+    See :mod:`petrou.objectives.graph_cut` for how M is built and scored.
+
+    Unlike every other bi-level criterion here, this one needs the image's
+    spatial layout, not just its histogram — ``img_region`` must be 2-D.
+
+    ``d_i``, ``d_x`` and ``r`` control how the pixel graph is built (edge
+    weight bandwidth and neighbourhood radius), not the Ncut criterion
+    itself — the paper always fixes them as application constants rather
+    than tuning them per image, so there is no ``"optimize"`` strategy
+    here: co-optimizing ``d_i`` against Ncut would reward shrinking it
+    towards zero (which mutes every cross-cluster edge and drives Ncut to
+    ~0 for almost any threshold sitting in a sparse histogram region),
+    not a genuinely better split.
+
+    Parameters
+    ----------
+    img_region : np.ndarray, shape (H, W)
+        Grayscale pixel array. Must be 2-D (unlike the histogram-only
+        criteria above, which accept any shape).
+    d_i : float
+        Intensity-difference sensitivity, paper's ``d_I``. Default 625,
+        the value used throughout the paper's experiments.
+    d_x : float
+        Spatial-distance sensitivity, paper's ``d_X``. Default 4.
+    r : int
+        Neighbourhood radius: pixels connect iff their Euclidean distance
+        is ``< r``. Default 2 — the paper found this "enough in most
+        applications" at a fraction of the cost of larger ``r``.
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+        ``"exhaustive"`` scores every ``t`` in one vectorised pass over M —
+        the same O(256^2) trick as Otsu's O(256) scan, once M is built.
+    search_range : (int, int)
+        ``[lo, hi)`` inclusive-exclusive threshold interval. ``t=255``
+        (empty B) is never a valid split regardless of this range.
+    optimizer_config : dict, optional
+        Same keys as every other bi-level finder — see module docstring.
+
+    Returns
+    -------
+    ThresholdResult
+        ``.params`` is always ``{}`` — ``d_i``/``d_x``/``r`` are fixed
+        construction constants, not estimated or optimized values.
+    """
+    if img_region.ndim != 2:
+        raise InvalidImageShapeError(
+            f"find_ncut_threshold needs a 2-D image (got shape {img_region.shape}) "
+            "— the graph is built from pixel spatial layout, not just the histogram."
+        )
+
+    config = dict(optimizer_config or {})
+    gray_i, gray_j, dist_sq = ncut_edges(img_region, r)
+    M = ncut_weight_matrix(gray_i, gray_j, dist_sq, d_i=float(d_i), d_x=float(d_x))
+
+    if optimizer == "exhaustive":
+        scores = ncut_criterion(M)
+        lo, hi = search_range
+        region = scores[lo:hi]
+        if region.size == 0:
+            return ThresholdResult(threshold=lo, score=-np.inf, optimizer=optimizer)
+        idx = int(np.argmax(region))
+        return ThresholdResult(threshold=lo + idx, score=float(region[idx]), optimizer=optimizer)
+
+    t_step = config.pop("t_step", 5)
+    space = _1d_space(search_range, t_step)
+    obj = lambda s: ncut_criterion(M, int(round(s[0])))
+    best, score = _run_optimizer(obj, space, optimizer, config)
+    return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score, optimizer=optimizer)
