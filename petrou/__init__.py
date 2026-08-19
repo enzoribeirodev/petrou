@@ -81,6 +81,7 @@ from petrou.metrics import (
     jaccard_index,
     dice_coefficient,
     dice_loss,
+    uniformity_measure,
 )
 
 # Analysis
@@ -116,6 +117,7 @@ __all__ = [
     "detect_gt_polarity",
     "misclassification_error", "false_positive_rate", "false_negative_rate",
     "jaccard_index", "dice_coefficient", "dice_loss",
+    "uniformity_measure",
     # analysis
     "line_profile_bresenham",
 ]

@@ -9,6 +9,7 @@ from petrou.metrics.segmentation import (
     dice_coefficient,
     dice_loss,
 )
+from petrou.metrics.uniformity import uniformity_measure
 
 __all__ = [
     "detect_gt_polarity",
@@ -18,4 +19,5 @@ __all__ = [
     "jaccard_index",
     "dice_coefficient",
     "dice_loss",
+    "uniformity_measure",
 ]
