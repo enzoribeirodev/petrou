@@ -21,9 +21,36 @@ __all__ = [
     "tsallis_q_automatic",
     "masi_entropy",
     "masi_r_adaptive",
+    "long_range_correlation",
     "renyi_entropy",
     "kaniadakis_entropy",
 ]
+
+
+def _shannon_entropy_parts(
+    hist: np.ndarray,
+    t: int,
+    add_log_noise: bool = True,
+) -> tuple[float, float]:
+    """
+    Background/foreground Shannon entropy, S^A(t) and S^B(t), computed
+    separately rather than summed. Shared by :func:`shannon_entropy` (which
+    sums them) and :func:`long_range_correlation` (which needs them apart).
+    """
+    p = hist.astype(np.float64) / hist.sum()
+    cumsum = np.cumsum(p)
+    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
+
+    if PA == 0.0 or PB == 0.0:
+        return 0.0, 0.0
+
+    pA = p[: t + 1] / PA
+    pB = p[t + 1 :] / PB
+
+    eps = 1e-12 if add_log_noise else 0.0
+    SA = float(-np.sum(pA * np.log(pA + eps)))
+    SB = float(-np.sum(pB * np.log(pB + eps)))
+    return SA, SB
 
 
 def shannon_entropy(
@@ -59,18 +86,39 @@ def shannon_entropy(
     float
         Shannon entropy value — higher is better.
     """
+    SA, SB = _shannon_entropy_parts(hist, t, add_log_noise)
+    return SA + SB
+
+
+def _tsallis_entropy_parts(
+    hist: np.ndarray,
+    q: float,
+    t: int,
+    add_log_noise: bool = False,
+) -> tuple[float, float]:
+    """
+    Background/foreground Tsallis entropy, S_q(A) and S_q(B), computed
+    separately rather than combined. Shared by :func:`tsallis_entropy`
+    (which combines them non-additively) and available for building custom
+    trade-off criteria the same way :func:`long_range_correlation` combines
+    Shannon and MASI parts.
+    """
+    if abs(q - 1.0) < 1e-9:          # Shannon limit
+        return _shannon_entropy_parts(hist, t, add_log_noise)
+
     p = hist.astype(np.float64) / hist.sum()
     cumsum = np.cumsum(p)
     PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
 
     if PA == 0.0 or PB == 0.0:
-        return 0.0
+        return 0.0, 0.0
 
     pA = p[: t + 1] / PA
     pB = p[t + 1 :] / PB
 
-    eps = 1e-12 if add_log_noise else 0.0
-    return float(-np.sum(pA * np.log(pA + eps)) - np.sum(pB * np.log(pB + eps)))
+    SA = (1.0 - float(np.sum(pA ** q))) / (q - 1.0)
+    SB = (1.0 - float(np.sum(pB ** q))) / (q - 1.0)
+    return SA, SB
 
 
 def tsallis_entropy(
@@ -106,21 +154,7 @@ def tsallis_entropy(
     float
         Tsallis entropy value — higher is better.
     """
-    if abs(q - 1.0) < 1e-9:          # Shannon limit
-        return shannon_entropy(hist, t, add_log_noise)
-
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
-        return 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
-
-    SA = (1.0 - float(np.sum(pA ** q))) / (q - 1.0)
-    SB = (1.0 - float(np.sum(pB ** q))) / (q - 1.0)
+    SA, SB = _tsallis_entropy_parts(hist, q, t, add_log_noise)
     return SA + SB + (1.0 - q) * SA * SB
 
 
@@ -168,6 +202,52 @@ def tsallis_q_automatic(
     return float(q_vals[idx]), float(ratios[idx])
 
 
+def _masi_entropy_parts(
+    hist: np.ndarray,
+    r: float,
+    t: int,
+    add_log_noise: bool = True,
+    verbose: bool = False,
+) -> tuple[float, float]:
+    """
+    Background/foreground MASI entropy, S^A_r(t) and S^B_r(t), computed
+    separately rather than summed. Shared by :func:`masi_entropy` (which
+    sums them) and :func:`long_range_correlation` (which needs them apart).
+    """
+    if abs(r - 1.0) < 1e-9:          # Shannon limit
+        return _shannon_entropy_parts(hist, t, add_log_noise)
+
+    p = hist.astype(np.float64) / hist.sum()
+    cumsum = np.cumsum(p)
+    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
+
+    if PA == 0.0 or PB == 0.0:
+        return 0.0, 0.0
+
+    eps = 1e-12 if add_log_noise else 0.0
+    pA = p[: t + 1] / PA
+    pB = p[t + 1 :] / PB
+
+    EA = float(np.sum(pA * np.log(pA + eps)))
+    EB = float(np.sum(pB * np.log(pB + eps)))
+    argA = 1.0 - (1.0 - r) * EA
+    argB = 1.0 - (1.0 - r) * EB
+
+    if argA <= 0.0 or argB <= 0.0:
+        if verbose:
+            import warnings
+            warnings.warn(
+                f"masi_entropy: log argument ≤ 0 for r={r:.4f}. "
+                "r may be too large for this image.",
+                RuntimeWarning, stacklevel=2,
+            )
+        return 0.0, 0.0
+
+    SA = float(np.log(argA) / (1.0 - r))
+    SB = float(np.log(argB) / (1.0 - r))
+    return SA, SB
+
+
 def masi_entropy(
     hist: np.ndarray,
     r: float,
@@ -199,36 +279,8 @@ def masi_entropy(
     float
         MASI entropy value — higher is better.
     """
-    if abs(r - 1.0) < 1e-9:          # Shannon limit
-        return shannon_entropy(hist, t, add_log_noise)
-
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
-        return 0.0
-
-    eps = 1e-12 if add_log_noise else 0.0
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
-
-    EA = float(np.sum(pA * np.log(pA + eps)))
-    EB = float(np.sum(pB * np.log(pB + eps)))
-    argA = 1.0 - (1.0 - r) * EA
-    argB = 1.0 - (1.0 - r) * EB
-
-    if argA <= 0.0 or argB <= 0.0:
-        if verbose:
-            import warnings
-            warnings.warn(
-                f"masi_entropy: log argument ≤ 0 for r={r:.4f}. "
-                "r may be too large for this image.",
-                RuntimeWarning, stacklevel=2,
-            )
-        return 0.0
-
-    return float(np.log(argA) / (1.0 - r) + np.log(argB) / (1.0 - r))
+    SA, SB = _masi_entropy_parts(hist, r, t, add_log_noise, verbose)
+    return SA + SB
 
 
 def masi_r_adaptive(hist: np.ndarray, img_region: np.ndarray) -> float:
@@ -251,6 +303,102 @@ def masi_r_adaptive(hist: np.ndarray, img_region: np.ndarray) -> float:
     """
     f_max = int(img_region.max())
     return int(hist.argmax()) / f_max if f_max > 0 else 1.0
+
+
+def long_range_correlation(
+    hist: np.ndarray,
+    r: float,
+    t: int,
+    masi_side: str = "foreground",
+    add_log_noise: bool = True,
+) -> float:
+    """
+    Masi–Shannon long-range-correlation trade-off criterion
+    (Ferreira Júnior, Mello, Ribeiro & Giraldi, 2025).
+
+    Shannon entropy models short-range pixel correlation; MASI entropy
+    (parametrised by ``r``) captures long-range correlation. Rather than
+    summing both sides of the split with the same entropy (as
+    :func:`shannon_entropy` / :func:`masi_entropy` do), this criterion puts
+    Shannon on one side and MASI on the other, and takes the *minimum* of
+    the two — a max–min trade-off in the spirit of Lin & Ou's Tsallis–Shannon
+    criterion, with MASI in place of Tsallis:
+
+        F(t) = min(S^A(t), S^B_r(t))    if masi_side == "foreground"  (paper's eq. 12)
+        F(t) = min(S^A_r(t), S^B(t))    if masi_side == "background"  (paper's eq. 13)
+
+    where S^A/S^B are Shannon entropy and S^A_r/S^B_r are MASI entropy of
+    order ``r``, each restricted to one side of the split (A = background,
+    pixels ≤ t; B = foreground, pixels > t).
+
+    Parameters
+    ----------
+    hist : np.ndarray, shape (256,)
+        Absolute-frequency histogram of the image region.
+    r : float
+        MASI entropic order applied to the ``masi_side`` region.
+    t : int
+        Candidate threshold in ``[0, 255]``.
+    masi_side : {"foreground", "background"}
+        Which side of the split gets MASI entropy (long-range) instead of
+        Shannon (short-range). ``"foreground"`` is the paper's primary
+        proposal; the paper falls back to ``"background"`` when the
+        foreground variant doesn't reach a good match for a given image —
+        there is no rule for which side is right ahead of time, so both are
+        worth trying (see :func:`~petrou.metrics.uniformity.uniformity_measure`
+        for an unsupervised way to compare the resulting segmentations).
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0).
+
+    Returns
+    -------
+    float
+        min(.,.) of the two entropy sides — higher is better, like every
+        other criterion here. 0 when either side has no probability mass.
+    """
+    SA_shannon, SB_shannon = _shannon_entropy_parts(hist, t, add_log_noise)
+    SA_masi, SB_masi = _masi_entropy_parts(hist, r, t, add_log_noise)
+
+    if masi_side == "background":
+        a, b = SA_masi, SB_shannon
+    else:
+        a, b = SA_shannon, SB_masi
+
+    if a == 0.0 or b == 0.0:
+        return 0.0
+    return min(a, b)
+
+
+def _renyi_entropy_parts(
+    hist: np.ndarray,
+    alpha: float,
+    t: int,
+    add_log_noise: bool = True,
+) -> tuple[float, float]:
+    """
+    Background/foreground Renyi entropy, H_A^alpha(t) and H_B^alpha(t),
+    computed separately rather than summed. Shared by :func:`renyi_entropy`
+    (which sums them) and available for building custom trade-off criteria
+    the same way :func:`long_range_correlation` combines Shannon and MASI
+    parts.
+    """
+    if abs(alpha - 1.0) < 1e-9:      # Shannon limit
+        return _shannon_entropy_parts(hist, t, add_log_noise)
+
+    p = hist.astype(np.float64) / hist.sum()
+    cumsum = np.cumsum(p)
+    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
+
+    if PA == 0.0 or PB == 0.0:
+        return 0.0, 0.0
+
+    pA = p[: t + 1] / PA
+    pB = p[t + 1 :] / PB
+
+    eps = 1e-12 if add_log_noise else 0.0
+    HA = float(np.log(float(np.sum(pA ** alpha)) + eps) / (1.0 - alpha))
+    HB = float(np.log(float(np.sum(pB ** alpha)) + eps) / (1.0 - alpha))
+    return HA, HB
 
 
 def renyi_entropy(
@@ -292,23 +440,47 @@ def renyi_entropy(
     float
         Renyi entropy value — higher is better.
     """
-    if abs(alpha - 1.0) < 1e-9:      # Shannon limit
-        return shannon_entropy(hist, t, add_log_noise)
+    HA, HB = _renyi_entropy_parts(hist, alpha, t, add_log_noise)
+    return HA + HB
+
+
+def _kaniadakis_entropy_parts(
+    hist: np.ndarray,
+    kappa: float,
+    t: int,
+) -> tuple[float, float, float, float]:
+    """
+    Background/foreground Kaniadakis entropies ``S`` and normalizers ``K``,
+    (S_A, S_B, K_A, K_B), computed separately rather than combined. Shared by
+    :func:`kaniadakis_entropy` (which combines them as
+    ``S_A·K_B + S_B·K_A``) and available for building custom trade-off
+    criteria the same way :func:`long_range_correlation` combines Shannon
+    and MASI parts. Unlike the other ``_parts`` helpers here, both ``S`` and
+    ``K`` are needed — the two-region kappa-entropy isn't additive in ``S``
+    alone.
+    """
+    if abs(kappa) < 1e-9:            # Shannon limit
+        SA, SB = _shannon_entropy_parts(hist, t)
+        return SA, SB, 1.0, 1.0
 
     p = hist.astype(np.float64) / hist.sum()
     cumsum = np.cumsum(p)
     PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
 
     if PA == 0.0 or PB == 0.0:
-        return 0.0
+        return 0.0, 0.0, 0.0, 0.0
 
     pA = p[: t + 1] / PA
     pB = p[t + 1 :] / PB
 
-    eps = 1e-12 if add_log_noise else 0.0
-    HA = np.log(float(np.sum(pA ** alpha)) + eps) / (1.0 - alpha)
-    HB = np.log(float(np.sum(pB ** alpha)) + eps) / (1.0 - alpha)
-    return float(HA + HB)
+    pA_pos, pA_neg = pA ** (1.0 + kappa), pA ** (1.0 - kappa)
+    pB_pos, pB_neg = pB ** (1.0 + kappa), pB ** (1.0 - kappa)
+
+    S_A = -float(np.sum(pA_pos - pA_neg)) / (2.0 * kappa)
+    S_B = -float(np.sum(pB_pos - pB_neg)) / (2.0 * kappa)
+    K_A = float(np.sum(pA_pos + pA_neg)) / 2.0
+    K_B = float(np.sum(pB_pos + pB_neg)) / 2.0
+    return S_A, S_B, K_A, K_B
 
 
 def kaniadakis_entropy(
@@ -348,25 +520,5 @@ def kaniadakis_entropy(
     float
         Kaniadakis entropy value — higher is better.
     """
-    if abs(kappa) < 1e-9:            # Shannon limit
-        return shannon_entropy(hist, t)
-
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
-        return 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
-
-    pA_pos, pA_neg = pA ** (1.0 + kappa), pA ** (1.0 - kappa)
-    pB_pos, pB_neg = pB ** (1.0 + kappa), pB ** (1.0 - kappa)
-
-    S_A = -float(np.sum(pA_pos - pA_neg)) / (2.0 * kappa)
-    S_B = -float(np.sum(pB_pos - pB_neg)) / (2.0 * kappa)
-    K_A = float(np.sum(pA_pos + pA_neg)) / 2.0
-    K_B = float(np.sum(pB_pos + pB_neg)) / 2.0
-
+    S_A, S_B, K_A, K_B = _kaniadakis_entropy_parts(hist, kappa, t)
     return S_A * K_B + S_B * K_A

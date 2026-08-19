@@ -2,7 +2,7 @@
 petrou.thresholding.bi_level
 =============================
 Bi-level (binary) thresholding: Otsu, Shannon, Tsallis, MASI, Renyi,
-Kaniadakis, Normalized Graph Cut.
+Kaniadakis, Normalized Graph Cut, Masi–Shannon Long-Range Correlation.
 
 Every public function returns a :class:`ThresholdResult` and follows the
 same three-phase pipeline:
@@ -52,6 +52,7 @@ import numpy as np
 from petrou.exceptions import EmptyHistogramError, IncompatibleStrategyError, InvalidImageShapeError
 from petrou.objectives.entropy import (
     kaniadakis_entropy,
+    long_range_correlation,
     masi_entropy,
     masi_r_adaptive,
     renyi_entropy,
@@ -77,6 +78,7 @@ __all__ = [
     "find_renyi_threshold",
     "find_kaniadakis_threshold",
     "find_ncut_threshold",
+    "find_long_range_threshold",
 ]
 
 
@@ -105,6 +107,7 @@ class ThresholdResult:
         - Renyi → ``{"alpha": <value>}``
         - Kaniadakis → ``{"kappa": <value>}``
         - Normalized Graph Cut → ``{}``
+        - Long-Range Correlation → ``{"r": <value>}``
     optimizer : str
         Which optimizer produced this result.
 
@@ -769,3 +772,134 @@ def find_ncut_threshold(
     obj = lambda s: ncut_criterion(M, int(round(s[0])))
     best, score = _run_optimizer(obj, space, optimizer, config)
     return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score, optimizer=optimizer)
+
+
+# ---------------------------------------------------------------------------
+# Masi-Shannon Long-Range Correlation
+# ---------------------------------------------------------------------------
+
+def find_long_range_threshold(
+    img_region: np.ndarray,
+    *,
+    masi_side: str = "foreground",
+    r_strategy: str = "optimize",
+    r_fixed: float | None = None,
+    optimizer: str = "sa",
+    search_range: tuple[int, int] = (1, 255),
+    r_bounds: tuple[float, float] = (0.01, 3.0),
+    r_step: float = 0.05,
+    add_log_noise: bool = True,
+    optimizer_config: dict[str, Any] | None = None,
+) -> ThresholdResult:
+    """
+    Find the bi-level threshold via the Masi-Shannon long-range correlation
+    trade-off (Ferreira Júnior, Mello, Ribeiro & Giraldi, "A Masi-Entropy
+    Image Thresholding Based on Long-Range Correlation", Entropy, 2025).
+
+    Maximises :func:`~petrou.objectives.entropy.long_range_correlation`:
+    Shannon entropy (short-range correlation) on one side of the split,
+    MASI entropy of order ``r`` (long-range correlation) on the other, and
+    takes the *minimum* of the two — see that function's docstring for the
+    two equations this implements (``masi_side="foreground"``/``"background"``).
+
+    Unlike every other criterion in this module, this one has no sensible
+    ``"fixed"``-by-default use: the paper's whole contribution is that a
+    good ``r`` is very image-sensitive and worth searching for (unlike
+    Tsallis' ``q``, whose optimum the paper reports as comparatively
+    insensitive) — no closed-form or adaptive estimate for ``r`` is
+    proposed, only a simulated-annealing search. Accordingly
+    ``r_strategy`` defaults to ``"optimize"`` and ``optimizer`` defaults to
+    ``"sa"`` here, matching the paper directly; every other stochastic
+    optimizer in this library (``"pso"``, ``"psolf"``, ``"hho"``) works too.
+
+    This criterion is bi-level only — the source paper explicitly leaves a
+    multilevel generalisation as an open problem, so no
+    ``multilevel_long_range`` is offered here either.
+
+    Parameters
+    ----------
+    img_region : np.ndarray
+        Grayscale pixel array, any shape.
+    masi_side : {"foreground", "background"}
+        Which side of the split gets MASI entropy instead of Shannon.
+        ``"foreground"`` (default) is the paper's primary proposal (eq. 12).
+        Try ``"background"`` (eq. 13) when ``"foreground"`` doesn't reach a
+        good threshold — the paper reports this as image-dependent, with
+        no rule to pick one ahead of time. Compare the two with
+        :func:`~petrou.metrics.uniformity.uniformity_measure` when no
+        ground truth is available.
+    r_strategy : {"fixed", "optimize"}
+        ``"fixed"``
+            Use ``r_fixed`` directly. Compatible with all optimizers,
+            including ``"exhaustive"``.
+        ``"optimize"`` (default)
+            Treat ``r`` as a free variable and co-optimize with ``t``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}``.
+    r_fixed : float, optional
+        Required when ``r_strategy="fixed"``.
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+        Defaults to ``"sa"`` here (see above), not ``"exhaustive"``.
+    search_range : (int, int)
+        ``[lo, hi)`` inclusive-exclusive threshold interval.
+    r_bounds : (float, float)
+        Bounds for ``r`` when ``r_strategy="optimize"``.
+    r_step : float
+        Gaussian sigma for ``r`` perturbation in SA / PSO / PSOLF.
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0).
+    optimizer_config : dict, optional
+        Same keys as every other bi-level finder — see module docstring.
+
+    Returns
+    -------
+    ThresholdResult
+        ``.params`` contains ``{"r": <value>}``.
+    """
+    if masi_side not in ("foreground", "background"):
+        raise IncompatibleStrategyError(
+            f"Unknown masi_side '{masi_side}'. Choose 'foreground' or 'background'."
+        )
+
+    config = dict(optimizer_config or {})
+    hist = _histogram(img_region)
+
+    if r_strategy == "optimize":
+        if optimizer == "exhaustive":
+            raise IncompatibleStrategyError(
+                "r_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "The joint (r, t) space cannot be exhaustively enumerated. "
+                "Use r_strategy='fixed' with exhaustive."
+            )
+        t_step = config.pop("t_step", 5)
+        space = SearchSpace([
+            {"name": "r", "type": "float", "bounds": r_bounds, "step": r_step},
+            {"name": "t", "type": "int",   "bounds": search_range, "step": t_step},
+        ])
+        obj = lambda s: long_range_correlation(
+            hist, float(s[0]), int(round(s[1])), masi_side, add_log_noise
+        )
+        best, score = _run_optimizer(obj, space, optimizer, config)
+        dec = space.decode(best)
+        return ThresholdResult(threshold=int(dec["t"]), score=score,
+                               params={"r": float(dec["r"])}, optimizer=optimizer)
+
+    if r_strategy != "fixed":
+        raise IncompatibleStrategyError(
+            f"Unknown r_strategy '{r_strategy}'. Choose 'fixed' or 'optimize'."
+        )
+    if r_fixed is None:
+        raise IncompatibleStrategyError("r_strategy='fixed' requires r_fixed.")
+
+    r = float(r_fixed)
+    obj_1d = partial(long_range_correlation, hist, r, masi_side=masi_side, add_log_noise=add_log_noise)
+
+    if optimizer == "exhaustive":
+        t, score = exhaustive_search(obj_1d, search_range)
+        return ThresholdResult(threshold=t, score=score, params={"r": r}, optimizer=optimizer)
+
+    t_step = config.pop("t_step", 5)
+    space = _1d_space(search_range, t_step)
+    obj = lambda s: obj_1d(int(round(s[0])))
+    best, score = _run_optimizer(obj, space, optimizer, config)
+    return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
+                           params={"r": r}, optimizer=optimizer)

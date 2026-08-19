@@ -7,6 +7,7 @@ from petrou.objectives.entropy import (
     tsallis_q_automatic,
     masi_entropy,
     masi_r_adaptive,
+    long_range_correlation,
     renyi_entropy,
     kaniadakis_entropy,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "tsallis_q_automatic",
     "masi_entropy",
     "masi_r_adaptive",
+    "long_range_correlation",
     "renyi_entropy",
     "kaniadakis_entropy",
     "ncut_edges",
