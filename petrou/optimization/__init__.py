@@ -6,6 +6,7 @@ from petrou.optimization.exhaustive import exhaustive_search
 from petrou.optimization.pso import PSO, InertiaRegistry
 from petrou.optimization.psolf import PSOLF
 from petrou.optimization.hho import harris_hawks_optimization
+from petrou.optimization.de import differential_evolution
 
 __all__ = [
     "SearchSpace",
@@ -16,4 +17,5 @@ __all__ = [
     "InertiaRegistry",
     "PSOLF",
     "harris_hawks_optimization",
+    "differential_evolution",
 ]

@@ -24,3 +24,7 @@ Optimization
 .. automodule:: petrou.optimization.hho
    :members:
    :show-inheritance:
+
+.. automodule:: petrou.optimization.de
+   :members:
+   :show-inheritance:
