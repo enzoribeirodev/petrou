@@ -21,7 +21,8 @@ __all__ = [
     "tsallis_q_automatic",
     "masi_entropy",
     "masi_r_adaptive",
-    "long_range_correlation",
+    "long_range_correlation_shannon_masi",
+    "long_range_correlation_shannon_tsallis",
     "renyi_entropy",
     "kaniadakis_entropy",
 ]
@@ -35,7 +36,7 @@ def _shannon_entropy_parts(
     """
     Background/foreground Shannon entropy, S^A(t) and S^B(t), computed
     separately rather than summed. Shared by :func:`shannon_entropy` (which
-    sums them) and :func:`long_range_correlation` (which needs them apart).
+    sums them) and :func:`long_range_correlation_shannon_masi` (which needs them apart).
     """
     p = hist.astype(np.float64) / hist.sum()
     cumsum = np.cumsum(p)
@@ -100,7 +101,7 @@ def _tsallis_entropy_parts(
     Background/foreground Tsallis entropy, S_q(A) and S_q(B), computed
     separately rather than combined. Shared by :func:`tsallis_entropy`
     (which combines them non-additively) and available for building custom
-    trade-off criteria the same way :func:`long_range_correlation` combines
+    trade-off criteria the same way :func:`long_range_correlation_shannon_masi` combines
     Shannon and MASI parts.
     """
     if abs(q - 1.0) < 1e-9:          # Shannon limit
@@ -212,7 +213,7 @@ def _masi_entropy_parts(
     """
     Background/foreground MASI entropy, S^A_r(t) and S^B_r(t), computed
     separately rather than summed. Shared by :func:`masi_entropy` (which
-    sums them) and :func:`long_range_correlation` (which needs them apart).
+    sums them) and :func:`long_range_correlation_shannon_masi` (which needs them apart).
     """
     if abs(r - 1.0) < 1e-9:          # Shannon limit
         return _shannon_entropy_parts(hist, t, add_log_noise)
@@ -305,7 +306,7 @@ def masi_r_adaptive(hist: np.ndarray, img_region: np.ndarray) -> float:
     return int(hist.argmax()) / f_max if f_max > 0 else 1.0
 
 
-def long_range_correlation(
+def long_range_correlation_shannon_masi(
     hist: np.ndarray,
     r: float,
     t: int,
@@ -369,6 +370,64 @@ def long_range_correlation(
     return min(a, b)
 
 
+def long_range_correlation_shannon_tsallis(
+    hist: np.ndarray,
+    q: float,
+    t: int,
+    tsallis_side: str = "foreground",
+    add_log_noise: bool = False,
+) -> float:
+    """
+    Tsallis–Shannon long-range-correlation trade-off criterion (Lin & Ou).
+
+    Same short-range/long-range max–min trade-off family as
+    :func:`long_range_correlation_shannon_masi`, with Tsallis entropy of
+    order ``q`` standing in for MASI as the long-range side:
+
+        F(t) = min(S^A(t), S^B_q(t))    if tsallis_side == "foreground"
+        F(t) = min(S^A_q(t), S^B(t))    if tsallis_side == "background"
+
+    where S^A/S^B are Shannon entropy and S^A_q/S^B_q are Tsallis entropy
+    of order ``q``, each restricted to one side of the split (A =
+    background, pixels ≤ t; B = foreground, pixels > t).
+
+    Parameters
+    ----------
+    hist : np.ndarray, shape (256,)
+        Absolute-frequency histogram of the image region.
+    q : float
+        Tsallis entropic order applied to the ``tsallis_side`` region.
+    t : int
+        Candidate threshold in ``[0, 255]``.
+    tsallis_side : {"foreground", "background"}
+        Which side of the split gets Tsallis entropy instead of Shannon.
+        No rule favours one side ahead of time — compare both the same way
+        as :func:`long_range_correlation_shannon_masi`'s ``masi_side``,
+        e.g. with :func:`~petrou.metrics.uniformity.uniformity_measure`.
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0). Default
+        ``False``, matching :func:`tsallis_entropy` — Tsallis only takes a
+        log at the Shannon limit (``q ≈ 1``).
+
+    Returns
+    -------
+    float
+        min(.,.) of the two entropy sides — higher is better, like every
+        other criterion here. 0 when either side has no probability mass.
+    """
+    SA_shannon, SB_shannon = _shannon_entropy_parts(hist, t, add_log_noise)
+    SA_tsallis, SB_tsallis = _tsallis_entropy_parts(hist, q, t, add_log_noise)
+
+    if tsallis_side == "background":
+        a, b = SA_tsallis, SB_shannon
+    else:
+        a, b = SA_shannon, SB_tsallis
+
+    if a == 0.0 or b == 0.0:
+        return 0.0
+    return min(a, b)
+
+
 def _renyi_entropy_parts(
     hist: np.ndarray,
     alpha: float,
@@ -379,7 +438,7 @@ def _renyi_entropy_parts(
     Background/foreground Renyi entropy, H_A^alpha(t) and H_B^alpha(t),
     computed separately rather than summed. Shared by :func:`renyi_entropy`
     (which sums them) and available for building custom trade-off criteria
-    the same way :func:`long_range_correlation` combines Shannon and MASI
+    the same way :func:`long_range_correlation_shannon_masi` combines Shannon and MASI
     parts.
     """
     if abs(alpha - 1.0) < 1e-9:      # Shannon limit
@@ -454,7 +513,7 @@ def _kaniadakis_entropy_parts(
     (S_A, S_B, K_A, K_B), computed separately rather than combined. Shared by
     :func:`kaniadakis_entropy` (which combines them as
     ``S_A·K_B + S_B·K_A``) and available for building custom trade-off
-    criteria the same way :func:`long_range_correlation` combines Shannon
+    criteria the same way :func:`long_range_correlation_shannon_masi` combines Shannon
     and MASI parts. Unlike the other ``_parts`` helpers here, both ``S`` and
     ``K`` are needed — the two-region kappa-entropy isn't additive in ``S``
     alone.

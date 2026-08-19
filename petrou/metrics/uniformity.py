@@ -8,7 +8,7 @@ segmentation against a ground-truth mask, UM needs no ground truth — it
 only looks at the intra-region intensity variance of the split it is given.
 Useful whenever a labeled reference isn't available, e.g. to compare the
 two ``masi_side`` variants of
-:func:`~petrou.thresholding.bi_level.find_long_range_threshold` on an
+:func:`~petrou.thresholding.bi_level.find_long_range_shannon_masi_threshold` on an
 unlabeled image (Ferreira Júnior, Mello, Ribeiro & Giraldi, 2025).
 """
 

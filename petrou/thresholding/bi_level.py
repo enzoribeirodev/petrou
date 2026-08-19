@@ -2,7 +2,8 @@
 petrou.thresholding.bi_level
 =============================
 Bi-level (binary) thresholding: Otsu, Shannon, Tsallis, MASI, Renyi,
-Kaniadakis, Normalized Graph Cut, Masi–Shannon Long-Range Correlation.
+Kaniadakis, Normalized Graph Cut, Masi–Shannon and Tsallis–Shannon
+Long-Range Correlation.
 
 Every public function returns a :class:`ThresholdResult` and follows the
 same three-phase pipeline:
@@ -35,6 +36,10 @@ Optimizer dispatch
     :func:`~petrou.optimization.hho.harris_hawks_optimization`.  Harris
     Hawks Optimization (Heidari et al., 2019).  Same SearchSpace interface.
 
+``"de"``
+    :func:`~petrou.optimization.de.differential_evolution`.  Differential
+    Evolution, DE/rand/1/bin (Storn & Price, 1997).  Same SearchSpace interface.
+
 Adding a new optimizer
 -----------------------
 Add a branch to :func:`_run_optimizer`.  Nothing else needs to change — all
@@ -52,7 +57,8 @@ import numpy as np
 from petrou.exceptions import EmptyHistogramError, IncompatibleStrategyError, InvalidImageShapeError
 from petrou.objectives.entropy import (
     kaniadakis_entropy,
-    long_range_correlation,
+    long_range_correlation_shannon_masi,
+    long_range_correlation_shannon_tsallis,
     masi_entropy,
     masi_r_adaptive,
     renyi_entropy,
@@ -62,6 +68,7 @@ from petrou.objectives.entropy import (
 )
 from petrou.objectives.graph_cut import ncut_criterion, ncut_edges, ncut_weight_matrix
 from petrou.objectives.variance import otsu_criterion
+from petrou.optimization.de import differential_evolution
 from petrou.optimization.exhaustive import exhaustive_search
 from petrou.optimization.hho import harris_hawks_optimization
 from petrou.optimization.pso import PSO
@@ -78,7 +85,8 @@ __all__ = [
     "find_renyi_threshold",
     "find_kaniadakis_threshold",
     "find_ncut_threshold",
-    "find_long_range_threshold",
+    "find_long_range_shannon_masi_threshold",
+    "find_long_range_shannon_tsallis_threshold",
 ]
 
 
@@ -107,7 +115,8 @@ class ThresholdResult:
         - Renyi → ``{"alpha": <value>}``
         - Kaniadakis → ``{"kappa": <value>}``
         - Normalized Graph Cut → ``{}``
-        - Long-Range Correlation → ``{"r": <value>}``
+        - Masi-Shannon Long-Range Correlation → ``{"r": <value>}``
+        - Tsallis-Shannon Long-Range Correlation → ``{"q": <value>}``
     optimizer : str
         Which optimizer produced this result.
 
@@ -183,8 +192,13 @@ def _run_optimizer(
         result = harris_hawks_optimization(objective_fn, space, **cfg)
         return result[0], result[1]
 
+    if optimizer == "de":
+        cfg = {"maximize": True, "population_size": 20, "max_iter": 100, **config}
+        result = differential_evolution(objective_fn, space, **cfg)
+        return result[0], result[1]
+
     raise IncompatibleStrategyError(
-        f"Unknown optimizer '{optimizer}'. Choose 'exhaustive', 'sa', 'pso', 'psolf', or 'hho'."
+        f"Unknown optimizer '{optimizer}'. Choose 'exhaustive', 'sa', 'pso', 'psolf', 'hho', or 'de'."
     )
 
 
@@ -211,7 +225,7 @@ def find_otsu_threshold(
     ----------
     img_region : np.ndarray
         Grayscale pixel array, any shape.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
         ``"exhaustive"`` is strongly recommended — it calls
         ``otsu_criterion(hist)`` (no ``t``), computing all 256 variances in
         one vectorised pass with no loop.
@@ -222,7 +236,7 @@ def find_otsu_threshold(
         SA extra key: ``step`` (int threshold step, default 10).
         PSO / PSOLF extra keys: ``n_particles`` (default 20 / 25),
         ``max_iterations`` (default 100).
-        HHO extra keys: ``population_size`` (default 20), ``max_iter`` (default 100).
+        HHO / DE extra keys: ``population_size`` (default 20), ``max_iter`` (default 100).
 
     Returns
     -------
@@ -269,7 +283,7 @@ def find_shannon_threshold(
     ----------
     img_region : np.ndarray
         Grayscale pixel array, any shape.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
         Unlike Otsu, Shannon entropy has no vectorised closed form, so
         ``"exhaustive"`` here is a plain O(256) scan via
         :func:`~petrou.optimization.exhaustive.exhaustive_search`.
@@ -279,7 +293,7 @@ def find_shannon_threshold(
         Add ε = 1e-12 inside logarithms to prevent log(0).
     optimizer_config : dict, optional
         Keyword arguments forwarded to the chosen optimizer.
-        Extra SA / PSO / PSOLF / HHO key: ``t_step`` (default 5).
+        Extra SA / PSO / PSOLF / HHO / DE key: ``t_step`` (default 5).
 
     Returns
     -------
@@ -332,11 +346,11 @@ def find_tsallis_threshold(
             Use ``q_fixed`` directly.  Compatible with all optimizers.
         ``"optimize"``
             Treat ``q`` as a free variable and co-optimize with ``t``.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}`` — exhaustive search
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho", "de"}`` — exhaustive search
             cannot enumerate a continuous variable.
     q_fixed : float, optional
         Required when ``q_strategy="fixed"``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
     search_range : (int, int)
         Threshold search bounds ``[lo, hi)``.
     q_bounds : (float, float)
@@ -348,7 +362,7 @@ def find_tsallis_threshold(
     optimizer_config : dict, optional
         Extra SA key: ``t_step`` (default 5).
         Extra PSO / PSOLF keys: ``n_particles``, ``max_iterations``.
-        Extra HHO keys: ``population_size``, ``max_iter``.
+        Extra HHO / DE keys: ``population_size``, ``max_iter``.
 
     Returns
     -------
@@ -361,7 +375,7 @@ def find_tsallis_threshold(
     if q_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "q_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "q_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', 'hho', or 'de'. "
                 "The joint (q, t) space cannot be exhaustively enumerated. "
                 "Use q_strategy='automatic' or 'fixed' with exhaustive."
             )
@@ -431,10 +445,10 @@ def find_masi_threshold(
             Use ``r_fixed`` directly.  Compatible with all optimizers.
         ``"optimize"``
             Co-optimize ``r`` and ``t`` jointly.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho", "de"}``.
     r_fixed : float, optional
         Required when ``r_strategy="fixed"``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
     search_range : (int, int)
     r_bounds : (float, float)
     r_step : float
@@ -452,7 +466,7 @@ def find_masi_threshold(
     if r_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "r_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "r_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', 'hho', or 'de'. "
                 "The joint (r, t) space cannot be exhaustively enumerated."
             )
         t_step = config.pop("t_step", 5)
@@ -524,13 +538,13 @@ def find_renyi_threshold(
             Use ``alpha_fixed`` directly.
         ``"optimize"``
             Treat ``alpha`` as a free variable and co-optimize with ``t``.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}`` —
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho", "de"}`` —
             exhaustive search cannot enumerate a continuous variable.
     alpha_fixed : float
         Renyi entropic order, used when ``alpha_strategy="fixed"``. Must not
         equal ``1`` — values very close to 1 fall back to the Shannon limit
         automatically. Default ``0.7`` per Sahoo et al.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
     search_range : (int, int)
         Threshold search bounds ``[lo, hi)``.
     alpha_bounds : (float, float)
@@ -543,7 +557,7 @@ def find_renyi_threshold(
     optimizer_config : dict, optional
         Extra SA key: ``t_step`` (default 5).
         Extra PSO / PSOLF keys: ``n_particles``, ``max_iterations``.
-        Extra HHO keys: ``population_size``, ``max_iter``.
+        Extra HHO / DE keys: ``population_size``, ``max_iter``.
 
     Returns
     -------
@@ -556,7 +570,7 @@ def find_renyi_threshold(
     if alpha_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "alpha_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "alpha_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', 'hho', or 'de'. "
                 "The joint (alpha, t) space cannot be exhaustively enumerated."
             )
         t_step = config.pop("t_step", 5)
@@ -622,10 +636,10 @@ def find_kaniadakis_threshold(
             Use ``kappa_fixed`` directly.
         ``"optimize"``
             Treat ``kappa`` as a free variable and co-optimize with ``t``.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho", "de"}``.
     kappa_fixed : float
         Kaniadakis index, ``0 < kappa < 1``, used when ``kappa_strategy="fixed"``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
     search_range : (int, int)
     kappa_bounds : (float, float)
         Bounds for ``kappa`` when ``kappa_strategy="optimize"``, kept inside
@@ -634,7 +648,7 @@ def find_kaniadakis_threshold(
     optimizer_config : dict, optional
         Extra SA key: ``t_step`` (default 5).
         Extra PSO / PSOLF keys: ``n_particles``, ``max_iterations``.
-        Extra HHO keys: ``population_size``, ``max_iter``.
+        Extra HHO / DE keys: ``population_size``, ``max_iter``.
 
     Returns
     -------
@@ -647,7 +661,7 @@ def find_kaniadakis_threshold(
     if kappa_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "kappa_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "kappa_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', 'hho', or 'de'. "
                 "The joint (kappa, t) space cannot be exhaustively enumerated."
             )
         t_step = config.pop("t_step", 5)
@@ -733,7 +747,7 @@ def find_ncut_threshold(
         Neighbourhood radius: pixels connect iff their Euclidean distance
         is ``< r``. Default 2 — the paper found this "enough in most
         applications" at a fraction of the cost of larger ``r``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
         ``"exhaustive"`` scores every ``t`` in one vectorised pass over M —
         the same O(256^2) trick as Otsu's O(256) scan, once M is built.
     search_range : (int, int)
@@ -778,7 +792,7 @@ def find_ncut_threshold(
 # Masi-Shannon Long-Range Correlation
 # ---------------------------------------------------------------------------
 
-def find_long_range_threshold(
+def find_long_range_shannon_masi_threshold(
     img_region: np.ndarray,
     *,
     masi_side: str = "foreground",
@@ -796,7 +810,7 @@ def find_long_range_threshold(
     trade-off (Ferreira Júnior, Mello, Ribeiro & Giraldi, "A Masi-Entropy
     Image Thresholding Based on Long-Range Correlation", Entropy, 2025).
 
-    Maximises :func:`~petrou.objectives.entropy.long_range_correlation`:
+    Maximises :func:`~petrou.objectives.entropy.long_range_correlation_shannon_masi`:
     Shannon entropy (short-range correlation) on one side of the split,
     MASI entropy of order ``r`` (long-range correlation) on the other, and
     takes the *minimum* of the two — see that function's docstring for the
@@ -834,10 +848,10 @@ def find_long_range_threshold(
             including ``"exhaustive"``.
         ``"optimize"`` (default)
             Treat ``r`` as a free variable and co-optimize with ``t``.
-            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho"}``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho", "de"}``.
     r_fixed : float, optional
         Required when ``r_strategy="fixed"``.
-    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
         Defaults to ``"sa"`` here (see above), not ``"exhaustive"``.
     search_range : (int, int)
         ``[lo, hi)`` inclusive-exclusive threshold interval.
@@ -866,7 +880,7 @@ def find_long_range_threshold(
     if r_strategy == "optimize":
         if optimizer == "exhaustive":
             raise IncompatibleStrategyError(
-                "r_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', or 'hho'. "
+                "r_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', 'hho', or 'de'. "
                 "The joint (r, t) space cannot be exhaustively enumerated. "
                 "Use r_strategy='fixed' with exhaustive."
             )
@@ -875,7 +889,7 @@ def find_long_range_threshold(
             {"name": "r", "type": "float", "bounds": r_bounds, "step": r_step},
             {"name": "t", "type": "int",   "bounds": search_range, "step": t_step},
         ])
-        obj = lambda s: long_range_correlation(
+        obj = lambda s: long_range_correlation_shannon_masi(
             hist, float(s[0]), int(round(s[1])), masi_side, add_log_noise
         )
         best, score = _run_optimizer(obj, space, optimizer, config)
@@ -891,7 +905,7 @@ def find_long_range_threshold(
         raise IncompatibleStrategyError("r_strategy='fixed' requires r_fixed.")
 
     r = float(r_fixed)
-    obj_1d = partial(long_range_correlation, hist, r, masi_side=masi_side, add_log_noise=add_log_noise)
+    obj_1d = partial(long_range_correlation_shannon_masi, hist, r, masi_side=masi_side, add_log_noise=add_log_noise)
 
     if optimizer == "exhaustive":
         t, score = exhaustive_search(obj_1d, search_range)
@@ -903,3 +917,133 @@ def find_long_range_threshold(
     best, score = _run_optimizer(obj, space, optimizer, config)
     return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
                            params={"r": r}, optimizer=optimizer)
+
+
+# ---------------------------------------------------------------------------
+# Tsallis-Shannon Long-Range Correlation
+# ---------------------------------------------------------------------------
+
+def find_long_range_shannon_tsallis_threshold(
+    img_region: np.ndarray,
+    *,
+    tsallis_side: str = "foreground",
+    q_strategy: str = "optimize",
+    q_fixed: float | None = None,
+    optimizer: str = "sa",
+    search_range: tuple[int, int] = (1, 255),
+    q_bounds: tuple[float, float] = (0.01, 3.0),
+    q_step: float = 0.05,
+    add_log_noise: bool = False,
+    optimizer_config: dict[str, Any] | None = None,
+) -> ThresholdResult:
+    """
+    Find the bi-level threshold via the Tsallis-Shannon long-range
+    correlation trade-off (Lin & Ou).
+
+    Maximises :func:`~petrou.objectives.entropy.long_range_correlation_shannon_tsallis`:
+    Shannon entropy (short-range correlation) on one side of the split,
+    Tsallis entropy of order ``q`` (long-range correlation) on the other,
+    and takes the *minimum* of the two — see that function's docstring for
+    the two equations this implements
+    (``tsallis_side="foreground"``/``"background"``). Same family as
+    :func:`find_long_range_shannon_masi_threshold`, with Tsallis standing
+    in for MASI as the long-range side.
+
+    Like its MASI sibling, this trade-off has no purpose-built estimate for
+    ``q`` — :func:`~petrou.objectives.entropy.tsallis_q_automatic` was
+    designed for the plain :func:`~petrou.objectives.entropy.tsallis_entropy`
+    criterion (minimising ``S_q / S_q_max``), not this min-of-two-entropies
+    trade-off, so it is not reused here for the same reason
+    :func:`~petrou.objectives.entropy.masi_r_adaptive` isn't reused by the
+    MASI sibling. Accordingly ``q_strategy`` defaults to ``"optimize"`` and
+    ``optimizer`` defaults to ``"sa"``, matching the MASI sibling; every
+    other stochastic optimizer in this library (``"pso"``, ``"psolf"``,
+    ``"hho"``, ``"de"``) works too.
+
+    This criterion is bi-level only, matching its MASI sibling — no
+    ``multilevel_long_range`` is offered here either.
+
+    Parameters
+    ----------
+    img_region : np.ndarray
+        Grayscale pixel array, any shape.
+    tsallis_side : {"foreground", "background"}
+        Which side of the split gets Tsallis entropy instead of Shannon.
+        No rule favours one side ahead of time — compare both, e.g. with
+        :func:`~petrou.metrics.uniformity.uniformity_measure`.
+    q_strategy : {"fixed", "optimize"}
+        ``"fixed"``
+            Use ``q_fixed`` directly. Compatible with all optimizers,
+            including ``"exhaustive"``.
+        ``"optimize"`` (default)
+            Treat ``q`` as a free variable and co-optimize with ``t``.
+            Requires ``optimizer`` in ``{"sa", "pso", "psolf", "hho", "de"}``.
+    q_fixed : float, optional
+        Required when ``q_strategy="fixed"``.
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
+        Defaults to ``"sa"`` here (see above), not ``"exhaustive"``.
+    search_range : (int, int)
+        ``[lo, hi)`` inclusive-exclusive threshold interval.
+    q_bounds : (float, float)
+        Bounds for ``q`` when ``q_strategy="optimize"``.
+    q_step : float
+        Gaussian sigma for ``q`` perturbation in SA / PSO / PSOLF.
+    add_log_noise : bool
+        Add ε = 1e-12 inside logarithms to prevent log(0). Default
+        ``False``, matching :func:`~petrou.objectives.entropy.tsallis_entropy`.
+    optimizer_config : dict, optional
+        Same keys as every other bi-level finder — see module docstring.
+
+    Returns
+    -------
+    ThresholdResult
+        ``.params`` contains ``{"q": <value>}``.
+    """
+    if tsallis_side not in ("foreground", "background"):
+        raise IncompatibleStrategyError(
+            f"Unknown tsallis_side '{tsallis_side}'. Choose 'foreground' or 'background'."
+        )
+
+    config = dict(optimizer_config or {})
+    hist = _histogram(img_region)
+
+    if q_strategy == "optimize":
+        if optimizer == "exhaustive":
+            raise IncompatibleStrategyError(
+                "q_strategy='optimize' needs optimizer='sa', 'pso', 'psolf', 'hho', or 'de'. "
+                "The joint (q, t) space cannot be exhaustively enumerated. "
+                "Use q_strategy='fixed' with exhaustive."
+            )
+        t_step = config.pop("t_step", 5)
+        space = SearchSpace([
+            {"name": "q", "type": "float", "bounds": q_bounds, "step": q_step},
+            {"name": "t", "type": "int",   "bounds": search_range, "step": t_step},
+        ])
+        obj = lambda s: long_range_correlation_shannon_tsallis(
+            hist, float(s[0]), int(round(s[1])), tsallis_side, add_log_noise
+        )
+        best, score = _run_optimizer(obj, space, optimizer, config)
+        dec = space.decode(best)
+        return ThresholdResult(threshold=int(dec["t"]), score=score,
+                               params={"q": float(dec["q"])}, optimizer=optimizer)
+
+    if q_strategy != "fixed":
+        raise IncompatibleStrategyError(
+            f"Unknown q_strategy '{q_strategy}'. Choose 'fixed' or 'optimize'."
+        )
+    if q_fixed is None:
+        raise IncompatibleStrategyError("q_strategy='fixed' requires q_fixed.")
+
+    q = float(q_fixed)
+    obj_1d = partial(long_range_correlation_shannon_tsallis, hist, q, tsallis_side=tsallis_side, add_log_noise=add_log_noise)
+
+    if optimizer == "exhaustive":
+        t, score = exhaustive_search(obj_1d, search_range)
+        return ThresholdResult(threshold=t, score=score, params={"q": q}, optimizer=optimizer)
+
+    t_step = config.pop("t_step", 5)
+    space = _1d_space(search_range, t_step)
+    obj = lambda s: obj_1d(int(round(s[0])))
+    best, score = _run_optimizer(obj, space, optimizer, config)
+    return ThresholdResult(threshold=int(space.decode(best)["t"]), score=score,
+                           params={"q": q}, optimizer=optimizer)
