@@ -28,6 +28,25 @@ __all__ = [
 ]
 
 
+def _xlogx_sum(p_side: np.ndarray, add_log_noise: bool) -> float:
+    """
+    ``sum(p * log(p))`` over one side of a split, under the standard entropy
+    convention ``0 * log(0) := 0``.
+
+    Real histograms routinely have empty bins within an otherwise non-empty
+    region (most gray levels are unused in any given side of a split), so
+    masking those out is not an edge case to special-case — it is the normal
+    path. Masking rather than nudging with ``eps`` also means ``log(0)`` is
+    never evaluated at all, so this is silent by construction, not merely
+    warning-free: the previous ``p * np.log(p + eps)`` with ``eps=0`` (i.e.
+    ``add_log_noise=False``) computed ``0 * log(0) = 0 * -inf = nan`` in IEEE
+    754 arithmetic and silently poisoned the score with NaN.
+    """
+    eps = 1e-12 if add_log_noise else 0.0
+    nonzero = p_side > 0
+    return float(np.sum(p_side[nonzero] * np.log(p_side[nonzero] + eps)))
+
+
 def _shannon_entropy_parts(
     hist: np.ndarray,
     t: int,
@@ -48,9 +67,8 @@ def _shannon_entropy_parts(
     pA = p[: t + 1] / PA
     pB = p[t + 1 :] / PB
 
-    eps = 1e-12 if add_log_noise else 0.0
-    SA = float(-np.sum(pA * np.log(pA + eps)))
-    SB = float(-np.sum(pB * np.log(pB + eps)))
+    SA = -_xlogx_sum(pA, add_log_noise)
+    SB = -_xlogx_sum(pB, add_log_noise)
     return SA, SB
 
 
@@ -225,12 +243,11 @@ def _masi_entropy_parts(
     if PA == 0.0 or PB == 0.0:
         return 0.0, 0.0
 
-    eps = 1e-12 if add_log_noise else 0.0
     pA = p[: t + 1] / PA
     pB = p[t + 1 :] / PB
 
-    EA = float(np.sum(pA * np.log(pA + eps)))
-    EB = float(np.sum(pB * np.log(pB + eps)))
+    EA = _xlogx_sum(pA, add_log_noise)
+    EB = _xlogx_sum(pB, add_log_noise)
     argA = 1.0 - (1.0 - r) * EA
     argB = 1.0 - (1.0 - r) * EB
 
