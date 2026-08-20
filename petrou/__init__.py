@@ -90,7 +90,7 @@ from petrou.metrics import (
 # Analysis
 from petrou.analysis import line_profile_bresenham
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 __all__ = [
     # exceptions
