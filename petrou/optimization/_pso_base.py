@@ -230,7 +230,10 @@ class SwarmOptimizer:
                 if self._better(fit, p.best_fitness):
                     p.best_position = p.position.copy()
                     p.best_fitness = fit
-                if self._better(fit, self.global_best_fitness):
+                # `is None` guard: if every particle ties the -inf/inf sentinel (an
+                # objective that returns -inf for a whole degenerate generation), strict
+                # _better() never fires and global_best_position would stay None forever.
+                if self.global_best_position is None or self._better(fit, self.global_best_fitness):
                     self.global_best_position = p.position.copy()
                     self.global_best_fitness = fit
 

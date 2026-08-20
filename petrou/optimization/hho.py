@@ -110,7 +110,10 @@ def harris_hawks_optimization(
         # Phase 1: evaluate the current perches, track the rabbit (best-so-far).
         for i in range(population_size):
             scores[i] = objective_fn(pop[i])
-            if is_better(scores[i], rabbit_score):
+            # `is None` guard: same rationale as SwarmOptimizer.optimize() — a whole
+            # generation tied at the -inf/inf sentinel would otherwise leave the rabbit
+            # unset forever, since strict is_better() never fires on a tie.
+            if rabbit_position is None or is_better(scores[i], rabbit_score):
                 rabbit_position = pop[i].copy()
                 rabbit_score = float(scores[i])
 
