@@ -416,9 +416,10 @@ class _ClassTable:
     ``sum p log p`` (independent of the index, tabulated once) and ``sum p**x`` (one cumulative
     sum per ``x``) — so :func:`_all_t_scores` evaluates all 256 thresholds in O(256).
 
-    ``sum p log p`` uses the same code as the scalar functions, so Shannon / MASI terms are
-    bit-identical; power sums are computed as cumulative ``sum(h**x) / n**x`` (from each end of
-    the histogram) and agree with the scalar ``sum((h/n)**x)`` to rounding.
+    ``sum p log p`` uses the same code as the scalar functions, so Shannon / MASI terms agree to
+    the last ulp (NumPy's vectorised ``log`` may round differently from the scalar one). Power
+    sums are computed as cumulative ``sum(h**x) / n**x`` from each end of the histogram and agree
+    with the scalar ``sum((h/n)**x)`` to rounding.
     """
 
     def __init__(self, hist: np.ndarray):

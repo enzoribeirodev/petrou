@@ -335,8 +335,8 @@ def test_all_t_scores_match_scalar(criterion, bimodal_hist):
                 expected = np.array([SCALAR[criterion](bimodal_hist, p, t, noise, side) for t in range(256)])
                 got = _all_t_scores(criterion, table, p, add_log_noise=noise, side=side)
                 np.testing.assert_allclose(got, expected, rtol=1e-9, atol=1e-12)
-                if criterion in ("masi", "long_range_masi"):  # same arithmetic as the scalar code
-                    np.testing.assert_array_equal(got, expected)
+                if criterion in ("masi", "long_range_masi"):  # same formula; vectorised log may differ by 1 ulp
+                    np.testing.assert_allclose(got, expected, rtol=1e-15, atol=0)
 
 
 # ------------------------------------------------ *_strategy="quality": index chosen by segmentation quality
