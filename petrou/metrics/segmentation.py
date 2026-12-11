@@ -164,7 +164,7 @@ def false_positive_rate(
     float in [0, 1]
     """
     _check(segmented_img, ground_truth_img)
-    Bt, Bo, _, Bg_o = _masks(segmented_img, ground_truth_img, invert_gt)
+    Bt, _, _, Bg_o = _masks(segmented_img, ground_truth_img, invert_gt)
     FP = int((Bt & Bg_o).sum())
     denom = int(Bg_o.sum())
     return FP / denom if denom > 0 else 0.0
@@ -190,7 +190,7 @@ def false_negative_rate(
     float in [0, 1]
     """
     _check(segmented_img, ground_truth_img)
-    Bt, Bo, Bg_t, _ = _masks(segmented_img, ground_truth_img, invert_gt)
+    _, Bo, Bg_t, _ = _masks(segmented_img, ground_truth_img, invert_gt)
     FN = int((Bg_t & Bo).sum())
     denom = int(Bo.sum())
     return FN / denom if denom > 0 else 0.0

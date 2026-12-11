@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "petrou"
-dynamic = ["version"]  
+dynamic = ["version"]
 authors = [
   { name="Enzo Passos Silva Ribeiro", email="enzorib.dev@gmail.com" },
 ]
@@ -35,6 +35,17 @@ docs = [
     "sphinx-rtd-theme>=2",
     "sphinx-autodoc-typehints>=1.25",
 ]
+test = [
+    "pytest>=7",
+    "pytest-cov>=4",
+]
+dev = [
+    "petrou[test]",
+    "ruff>=0.6",
+    "pre-commit>=3",
+    "build>=1",
+    "twine>=5",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/enzoribeirodev/petrou"
@@ -46,3 +57,63 @@ include = ["petrou", "petrou.*"]
 
 [tool.setuptools.dynamic]
 version = {attr = "petrou.__version__"}
+
+# ---------------------------------------------------------------------------
+# Lint — `ruff check .` (enforced in pre-commit and CI)
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 120
+target-version = "py38"
+extend-exclude = ["docs/build"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # flake8-bugbear
+    "UP",       # pyupgrade
+    "SIM",      # flake8-simplify
+    "C4",       # flake8-comprehensions
+    "PIE",      # flake8-pie
+    "NPY",      # numpy-specific rules
+    "RUF",      # ruff-specific rules
+]
+ignore = [
+    "RUF002", "RUF003",  # σ, ≤, × etc. in docstrings/comments are intentional math notation
+    "RUF022",            # __all__ is grouped by topic, not alphabetically
+    "RUF046",            # int(round(np.float64)) is a deliberate cast, not redundant
+    "SIM300",            # `T > T_min` reads better than the "fixed" form
+    "E731",              # objective lambdas are idiomatic here (refactor tracked separately)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B018"]
+"**/__init__.py" = ["I001"]  # re-exports are grouped by topic on purpose
+
+# `ruff format` is configured but NOT enforced yet: adopting it would rewrite
+# ~400 lines and drop the column alignment used in SearchSpace dict literals.
+[tool.ruff.format]
+quote-style = "double"
+
+# ---------------------------------------------------------------------------
+# Tests — `pytest`
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error::DeprecationWarning:petrou.*"]
+markers = [
+    "slow: long-running test (deselect with -m 'not slow')",
+    "known_bug: documents a confirmed bug; strict xfail so a fix is noticed",
+]
+
+[tool.coverage.run]
+source = ["petrou"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["raise NotImplementedError", "if TYPE_CHECKING:"]

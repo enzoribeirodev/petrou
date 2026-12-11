@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath("../.."))
 
-import petrou  # noqa: E402
+import petrou
 
 project = "petrou"
 author = "Enzo Passos Silva Ribeiro"
