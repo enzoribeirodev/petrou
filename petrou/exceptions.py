@@ -10,7 +10,9 @@ __all__ = [
     "PetrouError",
     "InvalidSearchSpaceError",
     "EmptyHistogramError",
+    "InvalidImageError",
     "InvalidImageShapeError",
+    "DegenerateRegionError",
     "OptimizationError",
     "IncompatibleStrategyError",
 ]
@@ -28,8 +30,19 @@ class EmptyHistogramError(PetrouError, ValueError):
     """Image region contains no pixels — histogram sums to zero."""
 
 
-class InvalidImageShapeError(PetrouError, ValueError):
+class InvalidImageError(PetrouError, ValueError):
+    """Image pixel values are unusable: non-finite, outside ``[0, 255]``, or apparently normalised to ``[0, 1]``."""
+
+
+class InvalidImageShapeError(InvalidImageError):
     """Image region has the wrong number of dimensions for the requested criterion."""
+
+
+class DegenerateRegionError(PetrouError, ValueError):
+    """Image region has fewer than two grey levels inside ``search_range`` — no split exists.
+
+    The multi-level engine catches this to stop splitting a region that is already a single class.
+    """
 
 
 class OptimizationError(PetrouError, RuntimeError):

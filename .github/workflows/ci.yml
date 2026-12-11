@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: ruff check
+        run: uvx ruff@0.17.7 check --output-format=github .   # keep in sync with .pre-commit-config.yaml
+
+  test:
+    name: test (py${{ matrix.python }}, numpy ${{ matrix.numpy }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        numpy: ["latest"]
+        include:
+          # oldest supported stack — proves the lower bounds in pyproject.toml are honest
+          - { os: ubuntu-latest, python: "3.8", numpy: "1.20.3" }
+          - { os: macos-latest, python: "3.13", numpy: "latest" }
+          - { os: windows-latest, python: "3.13", numpy: "latest" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        shell: bash
+        # setup-uv with python-version already creates and activates .venv
+        run: |
+          uv pip install -e ".[test]"
+          if [ "${{ matrix.numpy }}" != "latest" ]; then uv pip install "numpy==${{ matrix.numpy }}"; fi
+      - name: Test
+        run: uv run --no-sync pytest --cov --cov-report=xml --cov-report=term
+      - name: Upload coverage report
+        if: matrix.python == '3.13' && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build sdist + wheel
+        run: uv build
+      - name: Check metadata / README rendering
+        run: uvx twine check --strict dist/*
+      - name: Smoke-test the built wheel in a clean env
+        run: |
+          uv venv /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python dist/*.whl
+          /tmp/smoke/bin/python -c "import petrou, numpy as np; print(petrou.__version__, petrou.find_otsu_threshold(np.arange(256, dtype=np.uint8)).threshold)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build Sphinx docs (same toolchain as Read the Docs)
+        run: |
+          uv pip install -e ".[docs]"
+          uv run --no-sync sphinx-build -b html --keep-going docs/source docs/build/html

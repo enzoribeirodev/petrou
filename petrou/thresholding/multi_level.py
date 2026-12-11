@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from petrou.exceptions import DegenerateRegionError
 from petrou.thresholding.bi_level import (
     ThresholdResult,
     find_kaniadakis_threshold,
@@ -80,30 +81,33 @@ def _multilevel_engine(
     regions: list[np.ndarray] = [img.ravel()]
     thresholds: list[int] = []
 
+    # Breadth-first splitting. Each pass either adds a threshold or retires a region (single grey
+    # level -> DegenerateRegionError, or a repeated threshold), so the loop always terminates; a
+    # region that cannot be split is a final class and is dropped from the work list.
     while len(thresholds) < k - 1 and regions:
         next_regions: list[np.ndarray] = []
         for region in regions:
             if len(thresholds) >= k - 1:
-                next_regions.append(region)
+                break
+            try:
+                result: ThresholdResult = threshold_finder(img_region=region)
+            except DegenerateRegionError:
                 continue
-            if region.size == 0:
-                continue
-            result: ThresholdResult = threshold_finder(img_region=region)
             t = result.threshold
-            if t in thresholds:
-                warnings.warn(
-                    f"Duplicate threshold {t} — region will not be further split.",
-                    RuntimeWarning, stacklevel=4,
-                )
-                next_regions.append(region)
+            if t in thresholds:  # cannot happen with _effective_range, kept as a guard
                 continue
             thresholds.append(t)
-            next_regions.extend([region[region <= t], region[region > t]])
+            next_regions.extend(r for r in (region[region <= t], region[region > t]) if r.size)
         regions = next_regions
 
+    if len(thresholds) < k - 1:
+        warnings.warn(
+            f"Only {len(thresholds)} of the {k - 1} requested thresholds exist: the image has too few "
+            "distinct grey levels to form more classes.",
+            RuntimeWarning, stacklevel=3,
+        )
     if not thresholds:
-        warnings.warn("No thresholds found — returning original image.", RuntimeWarning, stacklevel=2)
-        return img.copy(), {"thresholds": []}
+        return img.astype(np.float32), {"thresholds": []}
 
     ts = sorted(thresholds)
     flat = img.ravel().astype(np.float32)
@@ -145,7 +149,7 @@ def multilevel_otsu(
     img : np.ndarray
     k : int
         Number of output classes (k ≥ 2).
-    optimizer : {"exhaustive", "sa", "pso"}
+    optimizer : {"exhaustive", "sa", "pso", "psolf", "hho", "de"}
     search_range : (int, int)
     optimizer_config : dict, optional
 
@@ -203,6 +207,8 @@ def multilevel_tsallis(
     Multi-level Tsallis entropy thresholding.
 
     All parameters mirror :func:`~petrou.thresholding.bi_level.find_tsallis_threshold`.
+    With ``q_strategy="quality"`` each recursive split is judged by the uniformity measure of
+    the region being split (``ground_truth`` is not available here).
 
     Returns
     -------
@@ -235,6 +241,8 @@ def multilevel_masi(
     Multi-level MASI entropy thresholding.
 
     All parameters mirror :func:`~petrou.thresholding.bi_level.find_masi_threshold`.
+    With ``r_strategy="quality"`` each recursive split is judged by the uniformity measure of
+    the region being split (``ground_truth`` is not available here).
 
     Returns
     -------
@@ -267,6 +275,8 @@ def multilevel_renyi(
     Multi-level Renyi entropy thresholding.
 
     All parameters mirror :func:`~petrou.thresholding.bi_level.find_renyi_threshold`.
+    With ``alpha_strategy="quality"`` each recursive split is judged by the uniformity measure of
+    the region being split (``ground_truth`` is not available here).
 
     Returns
     -------
@@ -298,6 +308,8 @@ def multilevel_kaniadakis(
     Multi-level Kaniadakis entropy thresholding.
 
     All parameters mirror :func:`~petrou.thresholding.bi_level.find_kaniadakis_threshold`.
+    With ``kappa_strategy="quality"`` each recursive split is judged by the uniformity measure of
+    the region being split (``ground_truth`` is not available here).
 
     Returns
     -------

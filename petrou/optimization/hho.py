@@ -93,6 +93,11 @@ def harris_hawks_optimization(
     >>> space.decode(pos)
     {"x": 0.0}
     """
+    if population_size < 1:
+        raise ValueError(f"population_size must be ≥ 1, got {population_size}.")
+    if max_iter < 1:
+        raise ValueError(f"max_iter must be ≥ 1, got {max_iter}.")
+
     rng = np.random.default_rng(random_state)
     lower, upper = search_space.lower, search_space.upper
     ndim = search_space.ndim

@@ -13,6 +13,8 @@ Convention: higher score = better threshold for all functions here.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 __all__ = [
@@ -26,6 +28,24 @@ __all__ = [
     "renyi_entropy",
     "kaniadakis_entropy",
 ]
+
+
+def _split(hist: np.ndarray, t: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """
+    Class-conditional distributions ``(pA, pB)`` for A = levels ≤ t, B = levels > t, or ``None``
+    when either class is empty.
+
+    Emptiness is decided on the integer pixel *counts*, which sum exactly. The earlier
+    ``PB = 1 - cumsum(p)[t]`` is ~1e-16 rather than 0 at the brightest occupied level, which let
+    an empty class through the ``PB == 0`` guard: Tsallis then scored the empty side as
+    ``1/(q-1)`` (its maximum, e.g. 2.5 at q=1.4) and that degenerate split won the search.
+    """
+    counts = np.asarray(hist, dtype=np.float64)
+    n_a = float(counts[: t + 1].sum())
+    n_b = float(counts[t + 1 :].sum())
+    if n_a == 0.0 or n_b == 0.0:
+        return None
+    return counts[: t + 1] / n_a, counts[t + 1 :] / n_b
 
 
 def _xlogx_sum(p_side: np.ndarray, add_log_noise: bool) -> float:
@@ -57,15 +77,10 @@ def _shannon_entropy_parts(
     separately rather than summed. Shared by :func:`shannon_entropy` (which
     sums them) and :func:`long_range_correlation_shannon_masi` (which needs them apart).
     """
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
+    split = _split(hist, t)
+    if split is None:
         return 0.0, 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
+    pA, pB = split
 
     SA = -_xlogx_sum(pA, add_log_noise)
     SB = -_xlogx_sum(pB, add_log_noise)
@@ -125,15 +140,10 @@ def _tsallis_entropy_parts(
     if abs(q - 1.0) < 1e-9:          # Shannon limit
         return _shannon_entropy_parts(hist, t, add_log_noise)
 
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
+    split = _split(hist, t)
+    if split is None:
         return 0.0, 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
+    pA, pB = split
 
     SA = (1.0 - float(np.sum(pA ** q))) / (q - 1.0)
     SB = (1.0 - float(np.sum(pB ** q))) / (q - 1.0)
@@ -236,15 +246,10 @@ def _masi_entropy_parts(
     if abs(r - 1.0) < 1e-9:          # Shannon limit
         return _shannon_entropy_parts(hist, t, add_log_noise)
 
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
+    split = _split(hist, t)
+    if split is None:
         return 0.0, 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
+    pA, pB = split
 
     EA = _xlogx_sum(pA, add_log_noise)
     EB = _xlogx_sum(pB, add_log_noise)
@@ -301,26 +306,40 @@ def masi_entropy(
     return SA + SB
 
 
-def masi_r_adaptive(hist: np.ndarray, img_region: np.ndarray) -> float:
+def masi_r_adaptive(hist: np.ndarray, img_region: np.ndarray | None = None) -> float:
     """
-    Estimate the MASI ``r`` parameter adaptively.
+    Adaptive MASI ``r`` (Lei, Li, Wang & Yu, "An efficient adaptive Masi entropy multilevel
+    thresholding algorithm based on dynamic programming", J. Vis. Commun. Image Represent. 98, 2024).
 
-    Heuristic: ``r = argmax(hist) / max(pixel_value)``.  This positions
-    ``r`` relative to the dominant intensity mode of the image.
+        r = i_max / f_max,   i_max = argmax_i p_i,   f_max = max{i | p_i > 0}
+
+    i.e. the most frequent grey level over the brightest occupied one. As analysed by Hegazy &
+    Gabr ("Enhancing Image Thresholding with Masi Entropy: An Empirical Approach to Parameter
+    Selection", WSCG 2025, §3), ``r`` then lies in ``[0, 1]``, but MASI is not computable at
+    ``r = 0`` or ``r = 1`` and the ratio is undefined when ``f_max = 0``; in those cases the method
+    falls back to the literature value ``r = 1.2``.
 
     Parameters
     ----------
     hist : np.ndarray, shape (256,)
-        Pre-computed histogram.
-    img_region : np.ndarray
-        Pixel array (any shape, grayscale).
+        Pre-computed histogram. ``f_max`` is read from it (the brightest *occupied* bin).
+    img_region : np.ndarray, optional
+        Unused; kept for backward compatibility with petrou ≤ 0.1.3.
 
     Returns
     -------
-    float in (0, 1]
+    float in ``(0, 1)``, or ``1.2`` in the degenerate cases above.
     """
-    f_max = int(img_region.max())
-    return int(hist.argmax()) / f_max if f_max > 0 else 1.0
+    occupied = np.flatnonzero(hist)
+    if occupied.size == 0:
+        return _MASI_R_FALLBACK
+    i_max, f_max = int(np.argmax(hist)), int(occupied[-1])
+    if f_max == 0 or i_max == 0 or i_max == f_max:
+        return _MASI_R_FALLBACK
+    return i_max / f_max
+
+
+_MASI_R_FALLBACK = 1.2
 
 
 def long_range_correlation_shannon_masi(
@@ -385,6 +404,132 @@ def long_range_correlation_shannon_masi(
     if a == 0.0 or b == 0.0:
         return 0.0
     return min(a, b)
+
+
+class _ClassTable:
+    """
+    Per-threshold class statistics of one histogram, for scoring *every* ``t`` at once.
+
+    Solving ``t_opt(p) = argmax_t F(t, p)`` for many values of an entropic index ``p`` (as the
+    ``"anneal"`` / ``"quality"`` strategies of the bi-level finders do) would cost 256 scalar
+    evaluations per ``p``. Every criterion here depends on ``t`` only through per-class sums —
+    ``sum p log p`` (independent of the index, tabulated once) and ``sum p**x`` (one cumulative
+    sum per ``x``) — so :func:`_all_t_scores` evaluates all 256 thresholds in O(256).
+
+    ``sum p log p`` uses the same code as the scalar functions, so Shannon / MASI terms agree to
+    the last ulp (NumPy's vectorised ``log`` may round differently from the scalar one). Power
+    sums are computed as cumulative ``sum(h**x) / n**x`` from each end of the histogram and agree
+    with the scalar ``sum((h/n)**x)`` to rounding.
+    """
+
+    def __init__(self, hist: np.ndarray):
+        self.hist = np.asarray(hist, dtype=np.float64)
+        self.n_a = np.cumsum(self.hist)
+        self.n_b = self.n_a[-1] - self.n_a
+        self.valid = (self.n_a > 0) & (self.n_b > 0)
+        self._xlogx: dict[bool, tuple[np.ndarray, np.ndarray]] = {}
+
+    def xlogx(self, add_log_noise: bool) -> tuple[np.ndarray, np.ndarray]:
+        """``(E_A(t), E_B(t))`` with ``E = sum p log p`` of each class (0 where invalid)."""
+        if add_log_noise not in self._xlogx:
+            e_a, e_b = np.zeros(256), np.zeros(256)
+            for t in np.flatnonzero(self.valid):
+                pA, pB = _split(self.hist, int(t))
+                e_a[t] = _xlogx_sum(pA, add_log_noise)
+                e_b[t] = _xlogx_sum(pB, add_log_noise)
+            self._xlogx[add_log_noise] = (e_a, e_b)
+        return self._xlogx[add_log_noise]
+
+    def power_sums(self, x: float) -> tuple[np.ndarray, np.ndarray]:
+        """``(sum pA**x, sum pB**x)`` for every ``t`` (0 where invalid)."""
+        hx = self.hist ** x
+        cum_a = np.cumsum(hx)
+        # Class B summed from the bright end, not as total - cum_a: no cancellation for small tails.
+        cum_b = np.zeros(256)
+        cum_b[:-1] = np.cumsum(hx[::-1])[::-1][1:]
+        out_a, out_b = np.zeros(256), np.zeros(256)
+        v = self.valid
+        out_a[v] = cum_a[v] / self.n_a[v] ** x
+        out_b[v] = cum_b[v] / self.n_b[v] ** x
+        return out_a, out_b
+
+    # -- per-class parts, vectorised mirrors of the scalar ``_*_parts`` helpers
+
+    def shannon(self, add_log_noise: bool) -> tuple[np.ndarray, np.ndarray]:
+        e_a, e_b = self.xlogx(add_log_noise)
+        return -e_a, -e_b
+
+    def tsallis(self, q: float, add_log_noise: bool) -> tuple[np.ndarray, np.ndarray]:
+        if abs(q - 1.0) < 1e-9:
+            return self.shannon(add_log_noise)
+        s_a, s_b = self.power_sums(q)
+        v = self.valid
+        return np.where(v, (1.0 - s_a) / (q - 1.0), 0.0), np.where(v, (1.0 - s_b) / (q - 1.0), 0.0)
+
+    def masi(self, r: float, add_log_noise: bool) -> tuple[np.ndarray, np.ndarray]:
+        if abs(r - 1.0) < 1e-9:
+            return self.shannon(add_log_noise)
+        e_a, e_b = self.xlogx(add_log_noise)
+        arg_a, arg_b = 1.0 - (1.0 - r) * e_a, 1.0 - (1.0 - r) * e_b
+        ok = self.valid & (arg_a > 0.0) & (arg_b > 0.0)
+        out_a, out_b = np.zeros(256), np.zeros(256)
+        out_a[ok] = np.log(arg_a[ok]) / (1.0 - r)
+        out_b[ok] = np.log(arg_b[ok]) / (1.0 - r)
+        return out_a, out_b
+
+    def renyi(self, alpha: float, add_log_noise: bool) -> tuple[np.ndarray, np.ndarray]:
+        if abs(alpha - 1.0) < 1e-9:
+            return self.shannon(add_log_noise)
+        eps = 1e-12 if add_log_noise else 0.0
+        s_a, s_b = self.power_sums(alpha)
+        v = self.valid
+        out_a, out_b = np.zeros(256), np.zeros(256)
+        out_a[v] = np.log(s_a[v] + eps) / (1.0 - alpha)
+        out_b[v] = np.log(s_b[v] + eps) / (1.0 - alpha)
+        return out_a, out_b
+
+    def kaniadakis(self, kappa: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        if abs(kappa) < 1e-9:
+            s_a, s_b = self.shannon(True)
+            return s_a, s_b, np.ones(256), np.ones(256)
+        pos_a, pos_b = self.power_sums(1.0 + kappa)
+        neg_a, neg_b = self.power_sums(1.0 - kappa)
+        return (-(pos_a - neg_a) / (2.0 * kappa), -(pos_b - neg_b) / (2.0 * kappa),
+                (pos_a + neg_a) / 2.0, (pos_b + neg_b) / 2.0)
+
+
+def _min_rule(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Vectorised ``0 if a == 0 or b == 0 else min(a, b)`` of the long-range criteria."""
+    return np.where((a != 0.0) & (b != 0.0), np.minimum(a, b), 0.0)
+
+
+def _all_t_scores(criterion: str, table: _ClassTable, p: float, **kw: Any) -> np.ndarray:
+    """
+    Score of every threshold ``t`` in ``[0, 255]`` for ``criterion`` at index ``p``; entry ``t``
+    matches the scalar function (``tsallis_entropy(hist, p, t, ...)`` etc.).
+
+    ``kw``: ``add_log_noise`` (all but kaniadakis), ``side`` (long-range criteria).
+    """
+    noise = kw.get("add_log_noise", False)
+    if criterion == "tsallis":
+        a, b = table.tsallis(p, noise)
+        return a + b + (1.0 - p) * a * b
+    if criterion == "masi":
+        a, b = table.masi(p, noise)
+        return a + b
+    if criterion == "renyi":
+        a, b = table.renyi(p, noise)
+        return a + b
+    if criterion == "kaniadakis":
+        s_a, s_b, k_a, k_b = table.kaniadakis(p)
+        return s_a * k_b + s_b * k_a
+    if criterion in ("long_range_masi", "long_range_tsallis"):
+        sh_a, sh_b = table.shannon(noise)
+        lr_a, lr_b = (table.masi if criterion == "long_range_masi" else table.tsallis)(p, noise)
+        if kw.get("side", "foreground") == "background":
+            return _min_rule(lr_a, sh_b)
+        return _min_rule(sh_a, lr_b)
+    raise ValueError(f"Unknown criterion {criterion!r}.")
 
 
 def long_range_correlation_shannon_tsallis(
@@ -461,15 +606,10 @@ def _renyi_entropy_parts(
     if abs(alpha - 1.0) < 1e-9:      # Shannon limit
         return _shannon_entropy_parts(hist, t, add_log_noise)
 
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
+    split = _split(hist, t)
+    if split is None:
         return 0.0, 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
+    pA, pB = split
 
     eps = 1e-12 if add_log_noise else 0.0
     HA = float(np.log(float(np.sum(pA ** alpha)) + eps) / (1.0 - alpha))
@@ -539,15 +679,10 @@ def _kaniadakis_entropy_parts(
         SA, SB = _shannon_entropy_parts(hist, t)
         return SA, SB, 1.0, 1.0
 
-    p = hist.astype(np.float64) / hist.sum()
-    cumsum = np.cumsum(p)
-    PA, PB = float(cumsum[t]), 1.0 - float(cumsum[t])
-
-    if PA == 0.0 or PB == 0.0:
+    split = _split(hist, t)
+    if split is None:
         return 0.0, 0.0, 0.0, 0.0
-
-    pA = p[: t + 1] / PA
-    pB = p[t + 1 :] / PB
+    pA, pB = split
 
     pA_pos, pA_neg = pA ** (1.0 + kappa), pA ** (1.0 - kappa)
     pB_pos, pB_neg = pB ** (1.0 + kappa), pB ** (1.0 - kappa)
@@ -565,7 +700,7 @@ def kaniadakis_entropy(
     t: int,
 ) -> float:
     """
-    Kaniadakis (kappa) entropy criterion for bi-level thresholding (Lei & Fan, 2019).
+    Kaniadakis (kappa) entropy criterion for bi-level thresholding (Lei & Fan, Soft Computing, 2020).
 
     Splits the histogram at ``t`` into background (A, pixels ≤ t) and
     foreground (B, pixels > t) and combines their kappa-entropies ``S`` with

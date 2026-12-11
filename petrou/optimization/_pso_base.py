@@ -29,7 +29,7 @@ and history recording are all inherited.
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, ClassVar
 
 import numpy as np
 
@@ -65,7 +65,7 @@ class InertiaRegistry:
             return 0.7
     """
 
-    _registry: dict[str, Callable] = {}
+    _registry: ClassVar[dict[str, Callable]] = {}
 
     @classmethod
     def register(cls, name: str) -> Callable:
@@ -135,7 +135,7 @@ class InertiaRegistry:
 class Particle:
     """Position/velocity/personal-best state shared by every swarm variant."""
 
-    __slots__ = ("position", "velocity", "best_position", "best_fitness", "dimensions")
+    __slots__ = ("best_fitness", "best_position", "dimensions", "position", "velocity")
 
     def __init__(self, lower: np.ndarray, upper: np.ndarray, rng: np.random.Generator, mode: str) -> None:
         self.dimensions = len(lower)
@@ -175,6 +175,10 @@ class SwarmOptimizer:
         mode: str = "max",
         seed: int | None = None,
     ) -> None:
+        if int(num_particles) < 1:
+            raise ValueError(f"num_particles must be ≥ 1, got {num_particles}.")
+        if mode.lower() not in ("max", "min"):
+            raise ValueError(f"mode must be 'max' or 'min', got {mode!r}.")
         self._fn = objective_fn
         self.mode = mode.lower()
         self.rng = np.random.default_rng(seed)
@@ -219,6 +223,8 @@ class SwarmOptimizer:
         best_fitness : float
         history : list[dict], only when ``return_history=True``
         """
+        if int(max_iterations) < 1:
+            raise ValueError(f"max_iterations must be ≥ 1, got {max_iterations}.")
         if inertia_strategy is None:
             inertia_strategy = self.default_inertia_strategy
         w_fn = InertiaRegistry.get(inertia_strategy)

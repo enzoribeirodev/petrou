@@ -69,7 +69,7 @@ def ncut_edges(img_region: np.ndarray, r: int = 2) -> tuple[np.ndarray, np.ndarr
     """
     offsets = [
         (dy, dx)
-        for dy in range(0, r)
+        for dy in range(r)
         for dx in range(-r + 1, r)
         if (dy > 0 or dx > 0) and dx * dx + dy * dy < r * r
     ]
@@ -170,11 +170,14 @@ def ncut_criterion(M: np.ndarray, t: int | None = None) -> float | np.ndarray:
     asso_BB = total - row_cum - cut_AB
 
     denom_A, denom_B = asso_AA + cut_AB, asso_BB + cut_AB
-    valid = (denom_A > 0) & (denom_B > 0)
+    # A or B empty <=> t below the first / at-or-above the last grey level that has edges. Decided on
+    # the occupied rows, not on the denominators, which carry ~1e-13 subtraction residue when empty.
+    occupied = np.flatnonzero(row_sum > 0)
+    ts = np.arange(256)
+    valid = (ts >= occupied[0]) & (ts < occupied[-1]) & (denom_A > 0) & (denom_B > 0)
 
     ncut = np.full(256, 2.0)
     ncut[valid] = cut_AB[valid] / denom_A[valid] + cut_AB[valid] / denom_B[valid]
-    ncut[255] = 2.0  # B is always empty at t=255 — never a valid split
 
     scores = -ncut
     return scores if t is None else float(scores[t])

@@ -20,7 +20,9 @@ from petrou.exceptions import (
     PetrouError,
     InvalidSearchSpaceError,
     EmptyHistogramError,
+    InvalidImageError,
     InvalidImageShapeError,
+    DegenerateRegionError,
     OptimizationError,
     IncompatibleStrategyError,
 )
@@ -90,12 +92,13 @@ from petrou.metrics import (
 # Analysis
 from petrou.analysis import line_profile_bresenham
 
-__version__ = "0.1.3"
+__version__ = "0.2.0"
 
 __all__ = [
     # exceptions
     "PetrouError", "InvalidSearchSpaceError", "EmptyHistogramError",
-    "InvalidImageShapeError", "OptimizationError", "IncompatibleStrategyError",
+    "InvalidImageError", "InvalidImageShapeError", "DegenerateRegionError",
+    "OptimizationError", "IncompatibleStrategyError",
     # optimization
     "SearchSpace", "VariableDef",
     "simulated_annealing", "exhaustive_search",

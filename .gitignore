@@ -7,3 +7,8 @@ dist/
 build/
 *.egg-info/
 docs/build/
+
+.coverage
+coverage.xml
+.ruff_cache/
+.pytest_cache/

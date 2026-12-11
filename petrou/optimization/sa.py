@@ -28,7 +28,7 @@ def simulated_annealing(
     objective_fn: Callable[[np.ndarray], float],
     search_space: SearchSpace,
     *,
-    T_init: float = 100.0,
+    T_init: float | str = 100.0,
     T_min: float = 1e-3,
     alpha: float = 0.9,
     markov_length: int = 20,
@@ -38,6 +38,8 @@ def simulated_annealing(
     perturbation: str = "independent",
     random_state: int | None = None,
     return_history: bool = False,
+    chi0: float = 0.8,
+    auto_samples: int = 50,
 ) -> tuple[np.ndarray, float] | tuple[np.ndarray, float, list[dict]]:
     """
     Simulated Annealing optimizer.
@@ -49,8 +51,24 @@ def simulated_annealing(
         Use ``search_space.decode(state)`` inside if you need typed values.
     search_space : SearchSpace
         Defines bounds, types, and step sizes for every variable.
-    T_init : float
-        Initial temperature. Higher → more exploration early on.
+    T_init : float or "auto"
+        Initial temperature. Higher → more exploration early on. The default
+        (100) comes from Zhang et al. (2015), who annealed Otsu's criterion,
+        whose scores are in the hundreds-to-thousands; for objectives on
+        another scale (entropies are ~1–10) a fixed 100 accepts almost every
+        worsening move and SA degenerates into a random walk.
+
+        ``"auto"`` computes ``T_init`` so that worsening moves are initially
+        accepted with probability ``chi0`` (Ben-Ameur, "Computing the Initial
+        Temperature of Simulated Annealing", Comput. Optim. Appl. 29, 2004:
+        Eqs. 5–7, ``p = 1``). It samples ``auto_samples`` random
+        state/neighbour pairs — ``2 * auto_samples`` extra objective calls not
+        counted in ``max_iter``.
+    chi0 : float in (0, 1)
+        Target initial acceptance ratio of worsening moves for
+        ``T_init="auto"``. Default 0.8 (Ben-Ameur's reference value).
+    auto_samples : int
+        Number of sampled transitions for ``T_init="auto"``.
     T_min : float
         Stopping temperature.
     alpha : float in (0, 1)
@@ -105,7 +123,21 @@ def simulated_annealing(
     >>> space.decode(best)
     {"x": 0.01}
     """
+    if max_iter < 1 or markov_length < 1:
+        raise ValueError("max_iter and markov_length must be ≥ 1.")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}.")
+    if T_min <= 0:
+        raise ValueError(f"T_min must be > 0, got {T_min}.")
+
     rng = np.random.default_rng(random_state)
+    if isinstance(T_init, str):
+        if T_init != "auto":
+            raise ValueError(f"T_init must be a number or 'auto', got {T_init!r}.")
+        T_init = _initial_temperature(objective_fn, search_space, rng, maximize=maximize, chi0=chi0,
+                                      n_samples=auto_samples, perturbation=perturbation, k=boltzmann_k)
+    elif T_init <= 0:
+        raise ValueError(f"T_init must be > 0, got {T_init}.")
     state = search_space.initial_state(rng)
 
     try:
@@ -144,3 +176,53 @@ def simulated_annealing(
     if return_history:
         return best_state, best_score, history
     return best_state, best_score
+
+
+def _logsumexp(x: np.ndarray) -> float:
+    m = float(np.max(x))
+    return m + float(np.log(np.sum(np.exp(x - m))))
+
+
+def _initial_temperature(
+    objective_fn: Callable[[np.ndarray], float],
+    search_space: SearchSpace,
+    rng: np.random.Generator,
+    *,
+    maximize: bool,
+    chi0: float,
+    n_samples: int,
+    perturbation: str,
+    k: float,
+    tol: float = 1e-3,
+    max_steps: int = 100,
+) -> float:
+    """
+    Ben-Ameur (2004) initial temperature: solve ``chi_hat(T) = chi0`` by the fixed-point
+    iteration ``T_{n+1} = T_n * ln(chi_hat(T_n)) / ln(chi0)`` (Eq. 6, p = 1), where
+
+        chi_hat(T) = sum exp(-E_max/T) / sum exp(-E_min/T)          (Eq. 5)
+
+    over sampled *worsening* transitions (E = cost, i.e. -f when maximising), started from
+    ``T_1 = -mean(delta) / ln(chi0)`` (Eq. 7). Falls back to 1.0 on a flat sample.
+    """
+    if not 0.0 < chi0 < 1.0:
+        raise ValueError(f"chi0 must be in (0, 1), got {chi0}.")
+    sign = -1.0 if maximize else 1.0
+    e_lo, e_hi = [], []
+    for _ in range(max(1, int(n_samples))):
+        s = search_space.initial_state(rng)
+        e1 = sign * float(objective_fn(s))
+        e2 = sign * float(objective_fn(search_space.neighbour(s, rng, perturbation=perturbation)))
+        if np.isfinite(e1) and np.isfinite(e2) and e1 != e2:
+            e_lo.append(min(e1, e2))
+            e_hi.append(max(e1, e2))
+    if not e_lo:
+        return 1.0
+    e_min, e_max = np.array(e_lo) / k, np.array(e_hi) / k
+    T = float(-np.mean(e_max - e_min) / np.log(chi0))
+    for _ in range(max_steps):
+        log_chi = _logsumexp(-e_max / T) - _logsumexp(-e_min / T)
+        if abs(np.exp(log_chi) - chi0) <= tol:
+            break
+        T *= log_chi / np.log(chi0)
+    return T
