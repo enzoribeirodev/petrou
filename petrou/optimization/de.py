@@ -13,10 +13,15 @@ its own thresholding scheme and is not one of the criteria in
 this optimizer the same way as SA, PSO, PSOLF, or HHO.
 
 Each generation, every individual gets a mutant built from three other,
-distinct population members: ``V = X_r1 + F*(X_r2 - X_r3)``. A binomial
-crossover mixes the mutant into a trial vector against the target
-individual, and the trial replaces the target only if it scores at least
-as well — greedy, one-to-one selection, no global replacement step.
+distinct members of the *current* generation: ``V = X_r1 + F*(X_r2 - X_r3)``.
+A binomial crossover mixes the mutant into a trial vector against the target
+individual, and the trial replaces the target in the *next* generation only
+if it scores strictly better — greedy, one-to-one selection (Storn & Price,
+1997, §3: "If vector u_{i,G+1} yields a smaller cost function value than
+x_{i,G}, then x_{i,G+1} is set to u_{i,G+1}").
+
+Deviation from the paper: mutants are clipped to the search-space bounds
+(the original DE is unbounded).
 """
 
 from __future__ import annotations
@@ -63,7 +68,8 @@ def differential_evolution(
     Cr : float
         Binomial crossover probability, in ``(0, 1)``. Rahnamayan et al.: 0.9.
     max_iter : int
-        Number of generations.
+        Number of generations. Each costs ``population_size`` evaluations.
+        Rahnamayan et al. cap the budget at 1000 evaluations (≈ 24 generations at ``Np = 40``).
     maximize : bool
         ``True`` to maximise ``objective_fn``, ``False`` to minimise.
     random_state : int or None
@@ -94,6 +100,8 @@ def differential_evolution(
     """
     if population_size < 4:
         raise ValueError("population_size must be at least 4 for DE/rand/1/bin.")
+    if max_iter < 0:
+        raise ValueError(f"max_iter must be ≥ 0, got {max_iter}.")
 
     rng = np.random.default_rng(random_state)
     ndim = search_space.ndim
@@ -110,17 +118,17 @@ def differential_evolution(
     history: list[dict] = []
 
     for it in range(max_iter):
+        generation = pop.copy()  # donors come from generation G only (synchronous update)
         for i in range(population_size):
-            donors = rng.choice(
-                [j for j in range(population_size) if j != i], size=3, replace=False
-            )
-            r1, r2, r3 = pop[donors[0]], pop[donors[1]], pop[donors[2]]
+            # three distinct indices != i, drawn uniformly without building an index list
+            donors = rng.choice(population_size - 1, size=3, replace=False)
+            donors[donors >= i] += 1
+            r1, r2, r3 = generation[donors[0]], generation[donors[1]], generation[donors[2]]
             mutant = search_space.clip(r1 + F * (r2 - r3))
 
-            trial = pop[i].copy()
+            trial = generation[i].copy()
             cross_mask = rng.random(ndim) <= Cr
-            j_rand = rng.integers(ndim)          # guarantee at least one mutated dim
-            cross_mask[j_rand] = True
+            cross_mask[rng.integers(ndim)] = True  # guarantee at least one mutated dim
             trial[cross_mask] = mutant[cross_mask]
 
             trial_score = objective_fn(trial)

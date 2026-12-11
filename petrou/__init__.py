@@ -20,7 +20,9 @@ from petrou.exceptions import (
     PetrouError,
     InvalidSearchSpaceError,
     EmptyHistogramError,
+    InvalidImageError,
     InvalidImageShapeError,
+    DegenerateRegionError,
     OptimizationError,
     IncompatibleStrategyError,
 )
@@ -95,7 +97,8 @@ __version__ = "0.1.3"
 __all__ = [
     # exceptions
     "PetrouError", "InvalidSearchSpaceError", "EmptyHistogramError",
-    "InvalidImageShapeError", "OptimizationError", "IncompatibleStrategyError",
+    "InvalidImageError", "InvalidImageShapeError", "DegenerateRegionError",
+    "OptimizationError", "IncompatibleStrategyError",
     # optimization
     "SearchSpace", "VariableDef",
     "simulated_annealing", "exhaustive_search",
