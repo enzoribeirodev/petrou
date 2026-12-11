@@ -5,7 +5,7 @@ A modular Python library for image thresholding and segmentation
 optimization: entropy-based and variance-based bi-level/multi-level
 thresholding criteria, paired with a family of general-purpose
 optimizers (exhaustive, simulated annealing, PSO, PSO with Levy flight,
-Harris Hawks), plus segmentation evaluation metrics.
+Harris Hawks, differential evolution), plus segmentation evaluation metrics.
 
 Install::
 
